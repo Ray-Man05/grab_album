@@ -86,13 +86,28 @@ form.addEventListener("submit", onSubmit);
 
 // Window controls (custom title bar)
 async function winMin() {
-  try { await invoke("minimize_window"); } catch (e) { log("minimize failed: " + e); }
+  try {
+    log("→ minimize_window");
+    await invoke("minimize_window");
+  } catch (e) {
+    log("minimize failed: " + String(e));
+  }
 }
 async function winMax() {
-  try { await invoke("toggle_maximize_window"); } catch (e) { log("maximize failed: " + e); }
+  try {
+    log("→ toggle_maximize_window");
+    await invoke("toggle_maximize_window");
+  } catch (e) {
+    log("maximize failed: " + String(e));
+  }
 }
 async function winClose() {
-  try { await invoke("close_window"); } catch (e) { log("close failed: " + e); }
+  try {
+    log("→ close_window");
+    await invoke("close_window");
+  } catch (e) {
+    log("close failed: " + String(e));
+  }
 }
 
 const btnMin = document.querySelector(".win-min");
