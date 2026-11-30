@@ -248,6 +248,53 @@ input.error-input {
   display: block;
 }
 
+/* Autocomplete suggestions dropdown */
+.suggestions {
+  position: relative;
+}
+
+.suggestions ul {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 200px;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: #181825;            /* mantle */
+  border: 1px solid #313244;      /* surface */
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  z-index: 50;
+}
+
+.suggestions li {
+  padding: 8px 12px;
+  font-size: 13px;
+  color: #cdd6f4;                 /* text */
+  cursor: pointer;
+  border-bottom: 1px solid #232431;
+}
+
+.suggestions li:last-child {
+  border-bottom: none;
+}
+
+.suggestions li:hover,
+.suggestions li.highlighted {
+  background: #313244;            /* surface */
+}
+
+.suggestions li .sugg-meta {
+  display: block;
+  font-size: 11px;
+  color: #6c6f85;                 /* overlay1 */
+  margin-top: 2px;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

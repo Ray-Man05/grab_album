@@ -10,8 +10,14 @@ const progressBar = document.getElementById("progress-bar");
 const logEl = document.getElementById("log");
 const artistError = document.getElementById("artist-error");
 const albumError = document.getElementById("album-error");
+const artistSuggestions = document.getElementById("artist-suggestions");
+const albumSuggestions = document.getElementById("album-suggestions");
 
 let logCount = 0;
+let artistDebounce = null;
+let albumDebounce = null;
+let currentArtistInput = "";
+let currentAlbumInput = "";
 
 function clearErrors() {
   artistError.textContent = "";
@@ -49,9 +55,120 @@ function showPanel(show) {
   statusPanel.hidden = !show;
 }
 
+// ---------------------------------------------------------------------------
+// Autocomplete
+// ---------------------------------------------------------------------------
+
+function renderSuggestions(container, items, onSelect) {
+  container.innerHTML = "";
+  if (items.length === 0) {
+    container.hidden = true;
+    return;
+  }
+  container.hidden = false;
+  items.forEach((item, idx) => {
+    const li = document.createElement("li");
+    const meta =
+      item.date || item.country
+        ? `${[item.date, item.country].filter(Boolean).join(" · ")}`
+        : "";
+    li.innerHTML = `<div>${escapeHtml(item.title)}</div>${meta ? `<div class="sugg-meta">${escapeHtml(meta)}</div>` : ""}`;
+    li.addEventListener("click", () => {
+      onSelect(item);
+      container.hidden = true;
+    });
+    container.appendChild(li);
+  });
+}
+
+function escapeHtml(text) {
+  const div = document.createElement("div");
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+async function fetchArtistSuggestions(query) {
+  if (!query || query.trim().length < 1) {
+    artistSuggestions.hidden = true;
+    return;
+  }
+  try {
+    const artists = await invoke("search_artists", { query: query.trim(), limit: 8 });
+    renderSuggestions(artistSuggestions, artists, (artist) => {
+      artistInput.value = artist.name;
+      artistSuggestions.hidden = true;
+    });
+  } catch (e) {
+    log("artist search failed: " + String(e));
+  }
+}
+
+async function fetchAlbumSuggestions(artist, album) {
+  if (!album || album.trim().length < 1) {
+    albumSuggestions.hidden = true;
+    return;
+  }
+  try {
+    const releases = await invoke("search_albums", {
+      artist: artist.trim(),
+      album: album.trim(),
+      limit: 8,
+    });
+    renderSuggestions(albumSuggestions, releases, (release) => {
+      albumInput.value = release.title;
+      if (release.artist && !artistInput.value) {
+        artistInput.value = release.artist;
+      }
+      albumSuggestions.hidden = true;
+    });
+  } catch (e) {
+    log("album search failed: " + String(e));
+  }
+}
+
+artistInput.addEventListener("input", (e) => {
+  const val = e.target.value;
+  currentArtistInput = val;
+  clearErrors();
+  if (artistDebounce) clearTimeout(artistDebounce);
+  artistDebounce = setTimeout(() => {
+    if (val === currentArtistInput) {
+      fetchArtistSuggestions(val);
+    }
+  }, 250);
+});
+
+albumInput.addEventListener("input", (e) => {
+  const val = e.target.value;
+  currentAlbumInput = val;
+  clearErrors();
+  if (albumDebounce) clearTimeout(albumDebounce);
+  albumDebounce = setTimeout(() => {
+    if (val === currentAlbumInput) {
+      fetchAlbumSuggestions(artistInput.value, val);
+    }
+  }, 250);
+});
+
+// Close suggestions when clicking outside
+document.addEventListener("click", (e) => {
+  if (!artistInput.contains(e.target) && !artistSuggestions.contains(e.target)) {
+    artistSuggestions.hidden = true;
+  }
+  if (!albumInput.contains(e.target) && !albumSuggestions.contains(e.target)) {
+    albumSuggestions.hidden = true;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Download
+// ---------------------------------------------------------------------------
+
 async function onSubmit(event) {
   event.preventDefault();
   clearErrors();
+  artistSuggestions.hidden = true;
+  albumSuggestions.hidden = true;
 
   const artist = artistInput.value.trim();
   const album = albumInput.value.trim();
