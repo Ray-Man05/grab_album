@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Download Album</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header>
+        <h1>Download Album</h1>
+        <p class="subtitle">Artist / Album &rarr; YouTube &rarr; Music/&lt;Artist&gt;/&lt;Album&gt;</p>
+      </header>
+
+      <main>
+        <form id="album-form" novalidate>
+          <div class="field">
+            <label for="artist">Artist</label>
+            <input
+              id="artist"
+              type="text"
+              placeholder="e.g. Radiohead"
+              required
+            />
+            <span class="error" id="artist-error"></span>
+          </div>
+
+          <div class="field">
+            <label for="album">Album</label>
+            <input
+              id="album"
+              type="text"
+              placeholder="e.g. OK Computer"
+              required
+            />
+            <span class="error" id="album-error"></span>
+          </div>
+
+          <button type="submit" id="submit-btn" class="btn btn-primary">
+            Download
+          </button>
+        </form>
+
+        <div class="card status-panel" id="status-panel" hidden>
+          <div class="status-row">
+            <span class="status-label">Status</span>
+            <span id="status-text" class="status-value">Idle</span>
+          </div>
+          <div class="status-row">
+            <span class="status-label">Progress</span>
+            <div class="progress">
+              <div id="progress-bar" class="progress-fill"></div>
+            </div>
+          </div>
+          <div class="status-row">
+            <span class="status-label">Log</span>
+            <pre id="log"></pre>
+          </div>
+        </div>
+      </main>
+
+      <footer>
+        <p>&copy; 2026 Download Album &mdash; yt-dlp + MusicBrainz + ffmpeg</p>
+      </footer>
+    </div>
+
+    <script src="main.js"></script>
+  </body>
+</html>

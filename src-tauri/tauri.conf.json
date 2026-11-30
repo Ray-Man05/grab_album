@@ -1,0 +1,27 @@
+{
+  "productName": "Download Album",
+  "version": "0.1.0",
+  "identifier": "com.downloadalbum.app",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "security": {
+      "csp": "default-src 'self';"
+    },
+    "windows": [
+      {
+        "title": "Download Album",
+        "width": 700,
+        "height": 520,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": []
+  }
+}
