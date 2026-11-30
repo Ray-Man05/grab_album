@@ -17,7 +17,6 @@
         "resizable": true,
         "fullscreen": false,
         "transparent": true,
-        "titleBarStyle": "overlay",
         "decorations": true
       }
     ]
