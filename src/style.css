@@ -1,3 +1,19 @@
+/* ==========================================================================
+   Download Album — UI styles
+   Dark theme inspired by Catppuccin Mocha
+   --------------------------------------------------------------------------
+   Palette (Catppuccin Mocha):
+     crust   #11111b   — app background
+     mantle  #181825   — panels / elevated surfaces
+     surface #313244   — inputs, buttons (hover)
+     text    #cdd6f4   — primary text
+     subtext #a6adc8   — secondary text
+     overlay #585b70   — borders, dividers
+     mauve   #cba6f7   — accent / highlight
+     pink    #f5c2e7   — accent hover
+     red     #f38ba8   — errors
+   ========================================================================== */
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -7,94 +23,224 @@
 html,
 body {
   height: 100%;
-  background: #f5f7fa;
-  color: #1f2937;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
-    Arial, sans-serif;
+  background: #11111b;            /* crust */
+  color: #cdd6f4;                 /* text */
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  overflow: hidden;               /* app fills the window */
 }
 
 .app {
   display: flex;
   flex-direction: column;
   height: 100%;
-  max-width: 700px;
+  width: 100%;
+  max-width: 900px;
   margin: 0 auto;
-  padding: 40px 24px;
+  overflow: hidden;
 }
 
-header {
-  margin-bottom: 32px;
+/* ------------------------------------------------------------------ */
+/*  Header bar — emulates the dark window edges of the reference app  */
+/* ------------------------------------------------------------------ */
+
+.app-header {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  background: rgba(17, 17, 27, 0.6);   /* translucent crust */
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid #313244;    /* surface */
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.app-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.app-icon {
+  width: 20px;
+  height: 20px;
+  color: #cba6f7;                      /* mauve */
+}
+
+.app-name {
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: -0.2px;
+}
+
+.app-version {
+  font-size: 11px;
+  color: #898ca8;                      /* subtext1 */
+}
+
+.app-spacer {
+  flex: 1;
+}
+
+.window-controls {
+  display: flex;
+  gap: 6px;
+}
+
+.win-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #a6adc8;                      /* subtext0 */
+  font-size: 13px;
+  cursor: default;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.win-btn.win-close {
+  color: #f38ba8;                      /* red */
+}
+
+.win-btn:hover {
+  background: #313244;                 /* surface */
+  color: #cdd6f4;
+}
+
+.win-btn.win-close:hover {
+  background: #45475a;                 /* surface1 */
+  color: #f38ba8;
+}
+
+.win-btn:active {
+  background: #45475a;
+}
+
+/* Drag region for the custom header (Windows/Linux with overlay title bar) */
+#drag-region {
+  flex: 1;
+  -webkit-app-region: drag;
+}
+
+#drag-region input,
+#drag-region button,
+#drag-region a {
+  -webkit-app-region: no-drag;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Body                                                              */
+/* ------------------------------------------------------------------ */
+
+.app-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 40px 28px;
+}
+
+.content {
+  max-width: 640px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* Logo / branding block (centered, decorative) */
+.logo-block {
+  margin-bottom: 48px;
   text-align: center;
 }
 
-header h1 {
-  font-size: 28px;
-  font-weight: 700;
-  letter-spacing: -0.5px;
-  color: #111827;
-  margin-bottom: 8px;
+.logo-block svg {
+  width: 72px;
+  height: 72px;
 }
 
-.subtitle {
-  color: #6b7280;
+.logo-caption {
+  margin-top: 14px;
   font-size: 13px;
+  color: #898ca8;                      /* subtext1 */
 }
 
-main {
-  flex: 1;
+/* ------------------------------------------------------------------ */
+/*  Form                                                              */
+/* ------------------------------------------------------------------ */
+
+.album-form {
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 20px;
 }
 
-form {
+.fields-row {
   display: flex;
-  flex-direction: column;
-  gap: 16px;
+  gap: 12px;
+  width: 100;
 }
 
 .field {
+  flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
+}
+
+.field.artist {
+  flex: 0.85;                         /* artist slightly smaller */
+}
+
+.field.album {
+  flex: 1.15;
 }
 
 label {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
-  color: #374151;
+  letter-spacing: 0.6px;
+  color: #898ca8;                      /* subtext1 */
 }
 
 input {
   width: 100%;
-  padding: 10px 12px;
+  padding: 11px 16px;
   font-size: 15px;
-  border: 1px solid #d1d5db;
-  border-radius: 8px;
-  background: #ffffff;
-  color: #111827;
+  font-family: inherit;
+  background: #181825;                 /* mantle */
+  border: 1px solid #45475a;           /* surface1 */
+  border-radius: 10px;
+  color: #cdd6f4;                      /* text */
   outline: none;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-input:focus {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+input::placeholder {
+  color: #585b70;                      /* overlay0 */
 }
 
-input::placeholder {
-  color: #9ca3af;
+input:focus {
+  border-color: #cba6f7;               /* mauve */
+  box-shadow: 0 0 0 3px rgba(203, 166, 247, 0.15);
+}
+
+input.error-input {
+  border-color: #f38ba8;               /* red */
 }
 
 .error {
-  color: #dc2626;
-  font-size: 12px;
-  height: 16px;
+  color: #f38ba8;                      /* red */
+  font-size: 11px;
+  height: 14px;
   display: block;
 }
 
@@ -103,14 +249,15 @@ input::placeholder {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 11px 20px;
-  font-size: 15px;
+  padding: 11px 24px;
+  font-size: 14px;
   font-weight: 600;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: pointer;
-  transition: background 0.15s, transform 0.05s;
-  align-self: flex-start;
+  transition: background 0.15s, transform 0.05s, box-shadow 0.15s;
+  align-self: center;
+  width: 140px;
 }
 
 .btn:active {
@@ -118,52 +265,65 @@ input::placeholder {
 }
 
 .btn:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
 .btn-primary {
-  background: #2563eb;
-  color: #ffffff;
+  background: #cba6f7;                 /* mauve */
+  color: #11111b;                      /* crust (dark text on light accent) */
 }
 
 .btn-primary:not(:disabled):hover {
-  background: #1d4ed8;
+  background: #e5aee7;                 /* lighter mauve */
+  box-shadow: 0 0 0 3px rgba(203, 166, 247, 0.25);
 }
 
+.btn-primary:not(:disabled):active {
+  background: #b5a3e3;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Status panel                                                      */
+/* ------------------------------------------------------------------ */
+
 .status-panel {
-  border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  background: #ffffff;
-  padding: 16px;
+  width: 100%;
+  margin-top: 28px;
+  padding: 20px;
+  background: #181825;                 /* mantle */
+  border: 1px solid #313244;           /* surface */
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .status-row {
   display: flex;
   align-items: baseline;
-  gap: 12px;
+  gap: 14px;
+  width: 100%;
 }
 
 .status-label {
   font-size: 12px;
   font-weight: 600;
-  color: #6b7280;
-  min-width: 56px;
+  color: #898ca8;                      /* subtext1 */
+  min-width: 64px;
   flex-shrink: 0;
 }
 
 .status-value {
   font-size: 13px;
-  color: #111827;
+  color: #cdd6f4;                      /* text */
+  flex-shrink: 0;
 }
 
 .progress {
   flex: 1;
-  height: 8px;
-  background: #e5e7eb;
+  height: 7px;
+  background: #313244;                 /* surface */
   border-radius: 4px;
   overflow: hidden;
 }
@@ -171,29 +331,67 @@ input::placeholder {
 .progress-fill {
   height: 100%;
   width: 0%;
-  background: #2563eb;
+  background: #cba6f7;                 /* mauve */
   border-radius: 4px;
   transition: width 0.2s ease;
 }
 
 pre#log {
   flex: 1;
-  font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  color: #374151;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    monospace;
+  color: #a6adc8;                      /* subtext0 */
   overflow: auto;
-  max-height: 140px;
+  max-height: 120px;
   white-space: pre-wrap;
   word-break: break-word;
+  border-top: 1px solid #313244;
+  padding-top: 8px;
+  margin-top: 4px;
 }
 
-footer {
-  margin-top: auto;
-  padding-top: 24px;
-  border-top: 1px solid #e5e7eb;
-  text-align: center;
-  color: #9ca3af;
-  font-size: 12px;
+/* ------------------------------------------------------------------ */
+/*  Footer                                                            */
+/* ------------------------------------------------------------------ */
+
+.app-footer {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  background: rgba(17, 17, 27, 0.4);
+  backdrop-filter: blur(8px);
+  border-top: 1px solid #313244;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.footer-left {
+  font-size: 11px;
+  color: #898ca8;                      /* subtext1 */
+}
+
+.footer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: #898ca8;
+}
+
+.footer-link {
+  color: #cba6f7;                      /* mauve */
+  text-decoration: none;
+}
+
+.footer-link:hover {
+  text-decoration: underline;
+}
+
+.footer-divider {
+  color: #45475a;
 }
 
 .hidden {

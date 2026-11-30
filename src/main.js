@@ -86,6 +86,27 @@ async function onSubmit(event) {
 
 form.addEventListener("submit", onSubmit);
 
+// Window controls (custom title bar)
+const btnMin = document.querySelector(".win-min");
+const btnMax = document.querySelector(".win-max");
+const btnClose = document.querySelector(".win-close");
+
+if (btnMin) {
+  btnMin.addEventListener("click", () =>
+    window.__TAURI__.invoke("minimize_window")
+  );
+}
+if (btnMax) {
+  btnMax.addEventListener("click", () =>
+    window.__TAURI__.invoke("toggle_maximize_window")
+  );
+}
+if (btnClose) {
+  btnClose.addEventListener("click", () =>
+    window.__TAURI__.invoke("close_window")
+  );
+}
+
 // Clear status on fresh input so the UI feels responsive.
 artistInput.addEventListener("input", () => {
   if (statusPanel.hidden === false && statusText.textContent === "Idle") {

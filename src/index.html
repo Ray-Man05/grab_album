@@ -8,60 +8,108 @@
   </head>
   <body>
     <div class="app">
-      <header>
-        <h1>Download Album</h1>
-        <p class="subtitle">Artist / Album &rarr; YouTube &rarr; Music/&lt;Artist&gt;/&lt;Album&gt;</p>
-      </header>
-
-      <main>
-        <form id="album-form" novalidate>
-          <div class="field">
-            <label for="artist">Artist</label>
-            <input
-              id="artist"
-              type="text"
-              placeholder="e.g. Radiohead"
-              required
-            />
-            <span class="error" id="artist-error"></span>
-          </div>
-
-          <div class="field">
-            <label for="album">Album</label>
-            <input
-              id="album"
-              type="text"
-              placeholder="e.g. OK Computer"
-              required
-            />
-            <span class="error" id="album-error"></span>
-          </div>
-
-          <button type="submit" id="submit-btn" class="btn btn-primary">
-            Download
-          </button>
-        </form>
-
-        <div class="card status-panel" id="status-panel" hidden>
-          <div class="status-row">
-            <span class="status-label">Status</span>
-            <span id="status-text" class="status-value">Idle</span>
-          </div>
-          <div class="status-row">
-            <span class="status-label">Progress</span>
-            <div class="progress">
-              <div id="progress-bar" class="progress-fill"></div>
+      <!-- Custom header bar (emulates dark window edges) -->
+      <header class="app-header" id="app-header">
+        <div class="drag-region" id="drag-region">
+          <div class="app-brand">
+            <svg class="app-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path
+                d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z"
+                stroke="#cdd6f4"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <div class="app-info">
+              <div class="app-name">Download Album</div>
+              <div class="app-version">v0.1.0</div>
             </div>
           </div>
-          <div class="status-row">
-            <span class="status-label">Log</span>
-            <pre id="log"></pre>
+          <div class="app-spacer"></div>
+          <div class="window-controls">
+            <button class="win-btn win-min" aria-label="Minimize">&#x2014;</button>
+            <button class="win-btn win-max" aria-label="Maximize">&#x25a1;</button>
+            <button class="win-btn win-close" aria-label="Close">&#x2716;</button>
           </div>
+        </div>
+      </header>
+
+      <main class="app-body">
+        <div class="content">
+
+          <!-- Optional branding / logo area (centered, above the form) -->
+          <div class="logo-block">
+            <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path
+                d="M32 8L43.18 22L55 24L47.09 35L49.45 49L32 44L14.55 49L16.91 35L9 24L20.82 22L32 8Z"
+                stroke="#cba6f7"
+                stroke-width="3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                opacity="0.5"
+              />
+            </svg>
+            <p class="logo-caption">Artist &amp; Album &rarr; YouTube &rarr; Music/&lt;Artist&gt;/&lt;Album&gt;</p>
+          </div>
+
+          <form id="album-form" novalidate class="album-form">
+            <div class="fields-row">
+              <div class="field artist">
+                <label for="artist">Artist</label>
+                <input
+                  id="artist"
+                  type="text"
+                  placeholder="e.g. Radiohead"
+                  required
+                />
+                <span class="error" id="artist-error"></span>
+              </div>
+
+              <div class="field album">
+                <label for="album">Album</label>
+                <input
+                  id="album"
+                  type="text"
+                  placeholder="e.g. OK Computer"
+                  required
+                />
+                <span class="error" id="album-error"></span>
+              </div>
+            </div>
+
+            <button type="submit" id="submit-btn" class="btn btn-primary">
+              Download
+            </button>
+          </form>
+
+          <div class="status-panel" id="status-panel" hidden>
+            <div class="status-row">
+              <span class="status-label">Status</span>
+              <span id="status-text" class="status-value">Idle</span>
+            </div>
+            <div class="status-row">
+              <span class="status-label">Progress</span>
+              <div class="progress">
+                <div id="progress-bar" class="progress-fill"></div>
+              </div>
+            </div>
+            <div class="status-row">
+              <span class="status-label">Log</span>
+              <pre id="log"></pre>
+            </div>
+          </div>
+
         </div>
       </main>
 
-      <footer>
-        <p>&copy; 2026 Download Album &mdash; yt-dlp + MusicBrainz + ffmpeg</p>
+      <footer class="app-footer">
+        <div class="footer-left" id="footer-left">Ready</div>
+        <div class="footer-right">
+          <a href="https://github.com" target="_blank" rel="noopener noreferrer" class="footer-link">GitHub</a>
+          <span class="footer-divider">|</span>
+          <span class="footer-license">MIT License</span>
+        </div>
       </footer>
     </div>
 

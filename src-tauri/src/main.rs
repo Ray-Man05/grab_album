@@ -28,9 +28,36 @@ async fn download_album(artist: String, album: String) -> Result<String, String>
     ))
 }
 
+/// Minimize the application window.
+#[command]
+fn minimize_window(window: tauri::Window) {
+    let _ = window.minimize();
+}
+
+/// Toggle maximize / restore the application window.
+#[command]
+fn toggle_maximize_window(window: tauri::Window) {
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    } else {
+        let _ = window.maximize();
+    }
+}
+
+/// Close the application window.
+#[command]
+fn close_window(window: tauri::Window) {
+    let _ = window.close();
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![download_album])
+        .invoke_handler(tauri::generate_handler![
+            download_album,
+            minimize_window,
+            toggle_maximize_window,
+            close_window
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

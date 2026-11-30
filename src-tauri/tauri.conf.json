@@ -12,10 +12,13 @@
     "windows": [
       {
         "title": "Download Album",
-        "width": 700,
-        "height": 520,
+        "width": 900,
+        "height": 620,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "transparent": true,
+        "titleBarStyle": "overlay",
+        "decorations": true
       }
     ]
   },
