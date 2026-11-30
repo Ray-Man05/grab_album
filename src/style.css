@@ -1,16 +1,15 @@
 /* ==========================================================================
    Download Album — UI styles
-   Dark theme inspired by Catppuccin Mocha
+   Dark theme, Catppuccin-inspired with sky blue accent
    --------------------------------------------------------------------------
    Palette (Catppuccin Mocha):
      crust   #11111b   — app background
      mantle  #181825   — panels / elevated surfaces
-     surface #313244   — inputs, buttons (hover)
+     surface #313244   — inputs, borders
      text    #cdd6f4   — primary text
      subtext #a6adc8   — secondary text
-     overlay #585b70   — borders, dividers
-     mauve   #cba6f7   — accent / highlight
-     pink    #f5c2e7   — accent hover
+     overlay #585b70   — placeholder text
+     sky     #89b4fa   — accent / highlight (replaces purple)
      red     #f38ba8   — errors
    ========================================================================== */
 
@@ -30,7 +29,7 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  overflow: hidden;               /* app fills the window */
+  overflow: hidden;
 }
 
 .app {
@@ -41,23 +40,38 @@ body {
   max-width: 900px;
   margin: 0 auto;
   overflow: hidden;
+  background: #11111b;
 }
 
 /* ------------------------------------------------------------------ */
-/*  Header bar — emulates the dark window edges of the reference app  */
+/*  Header — full custom title bar (decorations: false)               */
 /* ------------------------------------------------------------------ */
 
 .app-header {
   height: 44px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 0 20px;
-  background: rgba(17, 17, 27, 0.6);   /* translucent crust */
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid #313244;    /* surface */
+  background: #181825;            /* mantle */
+  border-bottom: 1px solid #313244;   /* surface */
   flex-shrink: 0;
   user-select: none;
+}
+
+.drag-region {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  -webkit-app-region: drag;
+}
+
+.drag-region input,
+.drag-region button,
+.drag-region a,
+.drag-region select,
+.drag-region textarea {
+  -webkit-app-region: no-drag;
 }
 
 .app-brand {
@@ -67,20 +81,19 @@ body {
 }
 
 .app-icon {
-  width: 20px;
-  height: 20px;
-  color: #cba6f7;                      /* mauve */
+  width: 18px;
+  height: 18px;
 }
 
 .app-name {
   font-weight: 600;
-  font-size: 14px;
+  font-size: 13.5px;
   letter-spacing: -0.2px;
 }
 
 .app-version {
-  font-size: 11px;
-  color: #898ca8;                      /* subtext1 */
+  font-size: 10.5px;
+  color: #6c6f85;                 /* overlay1 */
 }
 
 .app-spacer {
@@ -89,51 +102,40 @@ body {
 
 .window-controls {
   display: flex;
-  gap: 6px;
+  gap: 0;
 }
 
 .win-btn {
-  width: 28px;
-  height: 28px;
+  width: 44px;
+  height: 44px;
   border: none;
-  border-radius: 7px;
+  border-radius: 0;
   background: transparent;
-  color: #a6adc8;                      /* subtext0 */
+  color: #a6adc8;                 /* subtext0 */
   font-size: 13px;
   cursor: default;
   display: flex;
   align-items: center;
   justify-content: center;
+  line-height: 1;
 }
 
 .win-btn.win-close {
-  color: #f38ba8;                      /* red */
+  color: #f38ba8;                 /* red */
 }
 
 .win-btn:hover {
-  background: #313244;                 /* surface */
+  background: #313244;            /* surface */
   color: #cdd6f4;
 }
 
 .win-btn.win-close:hover {
-  background: #45475a;                 /* surface1 */
+  background: #45475a;            /* surface1 */
   color: #f38ba8;
 }
 
 .win-btn:active {
   background: #45475a;
-}
-
-/* Drag region for the custom header (Windows/Linux with overlay title bar) */
-#drag-region {
-  flex: 1;
-  -webkit-app-region: drag;
-}
-
-#drag-region input,
-#drag-region button,
-#drag-region a {
-  -webkit-app-region: no-drag;
 }
 
 /* ------------------------------------------------------------------ */
@@ -143,32 +145,34 @@ body {
 .app-body {
   flex: 1;
   overflow-y: auto;
-  padding: 40px 28px;
+  padding: 56px 28px 28px;
 }
 
 .content {
   max-width: 640px;
   margin: 0 auto;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 
-/* Logo / branding block (centered, decorative) */
+/* Logo / branding block */
 .logo-block {
   margin-bottom: 48px;
   text-align: center;
 }
 
-.logo-block svg {
+.logo {
   width: 72px;
   height: 72px;
+  filter: drop-shadow(0 0 8px rgba(137, 180, 250, 0.15));
 }
 
 .logo-caption {
   margin-top: 14px;
   font-size: 13px;
-  color: #898ca8;                      /* subtext1 */
+  color: #6c6f85;                 /* overlay1 */
 }
 
 /* ------------------------------------------------------------------ */
@@ -185,7 +189,7 @@ body {
 .fields-row {
   display: flex;
   gap: 12px;
-  width: 100;
+  width: 100%;
 }
 
 .field {
@@ -196,7 +200,7 @@ body {
 }
 
 .field.artist {
-  flex: 0.85;                         /* artist slightly smaller */
+  flex: 0.85;
 }
 
 .field.album {
@@ -208,7 +212,7 @@ label {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.6px;
-  color: #898ca8;                      /* subtext1 */
+  color: #6c6f85;                 /* overlay1 */
 }
 
 input {
@@ -216,29 +220,29 @@ input {
   padding: 11px 16px;
   font-size: 15px;
   font-family: inherit;
-  background: #181825;                 /* mantle */
-  border: 1px solid #45475a;           /* surface1 */
+  background: #181825;            /* mantle */
+  border: 1px solid #45475a;      /* surface1 */
   border-radius: 10px;
-  color: #cdd6f4;                      /* text */
+  color: #cdd6f4;                 /* text */
   outline: none;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 input::placeholder {
-  color: #585b70;                      /* overlay0 */
+  color: #585b70;                 /* overlay0 */
 }
 
 input:focus {
-  border-color: #cba6f7;               /* mauve */
-  box-shadow: 0 0 0 3px rgba(203, 166, 247, 0.15);
+  border-color: #89b4fa;          /* sky */
+  box-shadow: 0 0 0 3px rgba(137, 180, 250, 0.15);
 }
 
 input.error-input {
-  border-color: #f38ba8;               /* red */
+  border-color: #f38ba8;          /* red */
 }
 
 .error {
-  color: #f38ba8;                      /* red */
+  color: #f38ba8;                 /* red */
   font-size: 11px;
   height: 14px;
   display: block;
@@ -270,17 +274,17 @@ input.error-input {
 }
 
 .btn-primary {
-  background: #cba6f7;                 /* mauve */
-  color: #11111b;                      /* crust (dark text on light accent) */
+  background: #89b4fa;            /* sky */
+  color: #11111b;                 /* crust */
 }
 
 .btn-primary:not(:disabled):hover {
-  background: #e5aee7;                 /* lighter mauve */
-  box-shadow: 0 0 0 3px rgba(203, 166, 247, 0.25);
+  background: #9cc2fb;
+  box-shadow: 0 0 0 3px rgba(137, 180, 250, 0.25);
 }
 
 .btn-primary:not(:disabled):active {
-  background: #b5a3e3;
+  background: #7aa5e3;
 }
 
 /* ------------------------------------------------------------------ */
@@ -291,8 +295,8 @@ input.error-input {
   width: 100%;
   margin-top: 28px;
   padding: 20px;
-  background: #181825;                 /* mantle */
-  border: 1px solid #313244;           /* surface */
+  background: #181825;            /* mantle */
+  border: 1px solid #313244;      /* surface */
   border-radius: 12px;
   display: flex;
   flex-direction: column;
@@ -306,24 +310,28 @@ input.error-input {
   width: 100%;
 }
 
+.status-row.log-row {
+  align-items: flex-start;
+}
+
 .status-label {
   font-size: 12px;
   font-weight: 600;
-  color: #898ca8;                      /* subtext1 */
+  color: #6c6f85;                 /* overlay1 */
   min-width: 64px;
   flex-shrink: 0;
 }
 
 .status-value {
   font-size: 13px;
-  color: #cdd6f4;                      /* text */
+  color: #cdd6f4;                 /* text */
   flex-shrink: 0;
 }
 
 .progress {
   flex: 1;
   height: 7px;
-  background: #313244;                 /* surface */
+  background: #313244;            /* surface */
   border-radius: 4px;
   overflow: hidden;
 }
@@ -331,7 +339,7 @@ input.error-input {
 .progress-fill {
   height: 100%;
   width: 0%;
-  background: #cba6f7;                 /* mauve */
+  background: #89b4fa;            /* sky */
   border-radius: 4px;
   transition: width 0.2s ease;
 }
@@ -341,7 +349,7 @@ pre#log {
   font-size: 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     monospace;
-  color: #a6adc8;                      /* subtext0 */
+  color: #a6adc8;                 /* subtext0 */
   overflow: auto;
   max-height: 120px;
   white-space: pre-wrap;
@@ -361,16 +369,15 @@ pre#log {
   align-items: center;
   justify-content: space-between;
   padding: 0 20px;
-  background: rgba(17, 17, 27, 0.4);
-  backdrop-filter: blur(8px);
-  border-top: 1px solid #313244;
+  background: #181825;            /* mantle */
+  border-top: 1px solid #313244;  /* surface */
   flex-shrink: 0;
   user-select: none;
 }
 
 .footer-left {
   font-size: 11px;
-  color: #898ca8;                      /* subtext1 */
+  color: #6c6f85;                 /* overlay1 */
 }
 
 .footer-right {
@@ -378,11 +385,11 @@ pre#log {
   align-items: center;
   gap: 10px;
   font-size: 11px;
-  color: #898ca8;
+  color: #6c6f85;
 }
 
 .footer-link {
-  color: #cba6f7;                      /* mauve */
+  color: #89b4fa;                 /* sky */
   text-decoration: none;
 }
 

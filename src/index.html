@@ -8,17 +8,14 @@
   </head>
   <body>
     <div class="app">
-      <!-- Custom header bar (emulates dark window edges) -->
+      <!-- Custom title bar / header -->
       <header class="app-header" id="app-header">
         <div class="drag-region" id="drag-region">
           <div class="app-brand">
             <svg class="app-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path
-                d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z"
-                stroke="#cdd6f4"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
+                d="M12 3c1.119 0 2.044.72 2.342 1.76l.208.72L16 9l.554.84c.175.266.58.758 1.106 1.017l.84.42c.418.208.527.68.32 1.098l-.276.552L19 14l-.328.82c-.103.258-.346.367-.615.302l-.84-.21c-.215-.055-.454.01-.615.202l-.216.488L15 18l-.432.72c-.135.225-.39.35-.634.283l-.78-.216c-.194-.054-.394.005-.547.168L12 21l-.912-.608c-.122-.082-.28-.17-.447-.132l-.84.192c-.134.03-.255-.092-.28-.226l-.104-.584L7 18l.176-.88c.055-.274.01-.556-.14-.754l-.238-.312L6 14l-.32-.64c-.1-.2-.002-.448.206-.656l.33-.33L9 9l.396-.594c.122-.183.16-.418.08-.638l-.128-.352L10 3z"
+                fill="#89b4fa"
               />
             </svg>
             <div class="app-info">
@@ -28,7 +25,7 @@
           </div>
           <div class="app-spacer"></div>
           <div class="window-controls">
-            <button class="win-btn win-min" aria-label="Minimize">&#x2014;</button>
+            <button class="win-btn win-min" aria-label="Minimize">&#x2012;</button>
             <button class="win-btn win-max" aria-label="Maximize">&#x25a1;</button>
             <button class="win-btn win-close" aria-label="Close">&#x2716;</button>
           </div>
@@ -38,15 +35,17 @@
       <main class="app-body">
         <div class="content">
 
-          <!-- Optional branding / logo area (centered, above the form) -->
+          <!-- Centered branding block -->
           <div class="logo-block">
-            <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <svg class="logo" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path
-                d="M32 8L43.18 22L55 24L47.09 35L49.45 49L32 44L14.55 49L16.91 35L9 24L20.82 22L32 8Z"
-                stroke="#cba6f7"
-                stroke-width="3"
-                stroke-linecap="round"
-                stroke-linejoin="round"
+                d="M32 8c4.411 0 8 3.589 8 8s-3.589 8-8 8-8-3.589-8-8 3.589-8 8-8Zm0 4c-2.211 0-4 1.789-4 4s1.789 4 4 4 4-1.789 4-4-1.789-4-4-4Zm0 12c-4.411 0-8 3.589-8 8s3.589 8 8 8 8-3.589 8-8-3.589-8-8-8Zm0 4c-2.211 0-4 1.789-4 4s1.789 4 4 4 4-1.789 4-4-1.789-4-4-4Z"
+                fill="#89b4fa"
+                opacity="0.35"
+              />
+              <path
+                d="M32 56c2.211 0 4-1.789 4-4s-1.789-4-4-4-4 1.789-4 4 1.789 4 4 4Z"
+                fill="#89b4fa"
                 opacity="0.5"
               />
             </svg>
@@ -57,30 +56,18 @@
             <div class="fields-row">
               <div class="field artist">
                 <label for="artist">Artist</label>
-                <input
-                  id="artist"
-                  type="text"
-                  placeholder="e.g. Radiohead"
-                  required
-                />
+                <input id="artist" type="text" placeholder="e.g. Radiohead" required />
                 <span class="error" id="artist-error"></span>
               </div>
 
               <div class="field album">
                 <label for="album">Album</label>
-                <input
-                  id="album"
-                  type="text"
-                  placeholder="e.g. OK Computer"
-                  required
-                />
+                <input id="album" type="text" placeholder="e.g. OK Computer" required />
                 <span class="error" id="album-error"></span>
               </div>
             </div>
 
-            <button type="submit" id="submit-btn" class="btn btn-primary">
-              Download
-            </button>
+            <button type="submit" id="submit-btn" class="btn btn-primary">Download</button>
           </form>
 
           <div class="status-panel" id="status-panel" hidden>
@@ -94,7 +81,7 @@
                 <div id="progress-bar" class="progress-fill"></div>
               </div>
             </div>
-            <div class="status-row">
+            <div class="status-row log-row">
               <span class="status-label">Log</span>
               <pre id="log"></pre>
             </div>
