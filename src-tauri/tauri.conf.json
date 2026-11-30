@@ -1,9 +1,9 @@
 {
   "productName": "Download Album",
   "version": "0.1.0",
-  "identifier": "com.downloadalbum.app",
+  "identifier": "com.rayane.downloadalbum",
   "build": {
-    "frontendDist": "../src"
+    "frontendDist": "../src/frontend"
   },
   "app": {
     "security": {
@@ -24,6 +24,8 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": []
+    "icon": [
+      "icons/icon.ico"
+    ]
   }
 }

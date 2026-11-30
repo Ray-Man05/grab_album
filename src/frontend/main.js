@@ -1,5 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
-
 const form = document.getElementById("album-form");
 const artistInput = document.getElementById("artist");
 const albumInput = document.getElementById("album");
@@ -66,7 +64,7 @@ function renderSuggestions(container, items, onSelect) {
     return;
   }
   container.hidden = false;
-  items.forEach((item, idx) => {
+  items.forEach((item) => {
     const li = document.createElement("li");
     const meta =
       item.date || item.country
@@ -93,7 +91,10 @@ async function fetchArtistSuggestions(query) {
     return;
   }
   try {
-    const artists = await invoke("search_artists", { query: query.trim(), limit: 8 });
+    const artists = await window.__TAURI__.invoke("search_artists", {
+      query: query.trim(),
+      limit: 8,
+    });
     renderSuggestions(artistSuggestions, artists, (artist) => {
       artistInput.value = artist.name;
       artistSuggestions.hidden = true;
@@ -109,7 +110,7 @@ async function fetchAlbumSuggestions(artist, album) {
     return;
   }
   try {
-    const releases = await invoke("search_albums", {
+    const releases = await window.__TAURI__.invoke("search_albums", {
       artist: artist.trim(),
       album: album.trim(),
       limit: 8,
@@ -187,7 +188,10 @@ async function onSubmit(event) {
   log(`Lookup: ${artist} — ${album}`);
 
   try {
-    const result = await invoke("download_album", { artist, album });
+    const result = await window.__TAURI__.invoke("download_album", {
+      artist,
+      album,
+    });
     setStatus("Finished", 100);
     log(String(result));
   } catch (err) {
@@ -205,7 +209,7 @@ form.addEventListener("submit", onSubmit);
 async function winMin() {
   try {
     log("→ minimize_window");
-    await invoke("minimize_window");
+    await window.__TAURI__.invoke("minimize_window");
   } catch (e) {
     log("minimize failed: " + String(e));
   }
@@ -213,7 +217,7 @@ async function winMin() {
 async function winMax() {
   try {
     log("→ toggle_maximize_window");
-    await invoke("toggle_maximize_window");
+    await window.__TAURI__.invoke("toggle_maximize_window");
   } catch (e) {
     log("maximize failed: " + String(e));
   }
@@ -221,7 +225,7 @@ async function winMax() {
 async function winClose() {
   try {
     log("→ close_window");
-    await invoke("close_window");
+    await window.__TAURI__.invoke("close_window");
   } catch (e) {
     log("close failed: " + String(e));
   }

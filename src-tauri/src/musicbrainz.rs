@@ -131,7 +131,7 @@ struct ReleaseSearchItem {
 }
 
 #[derive(Deserialize, Debug, Clone)]
-struct ArtistCredit {
+pub(crate) struct ArtistCredit {
     name: String,
 }
 
