@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+
 const form = document.getElementById("album-form");
 const artistInput = document.getElementById("artist");
 const albumInput = document.getElementById("album");
@@ -68,11 +70,7 @@ async function onSubmit(event) {
   log(`Lookup: ${artist} — ${album}`);
 
   try {
-    // @ts-ignore: injected by Tauri
-    const result = await window.__TAURI__.invoke("download_album", {
-      artist,
-      album,
-    });
+    const result = await invoke("download_album", { artist, album });
     setStatus("Finished", 100);
     log(String(result));
   } catch (err) {
@@ -87,25 +85,23 @@ async function onSubmit(event) {
 form.addEventListener("submit", onSubmit);
 
 // Window controls (custom title bar)
+async function winMin() {
+  try { await invoke("minimize_window"); } catch (e) { log("minimize failed: " + e); }
+}
+async function winMax() {
+  try { await invoke("toggle_maximize_window"); } catch (e) { log("maximize failed: " + e); }
+}
+async function winClose() {
+  try { await invoke("close_window"); } catch (e) { log("close failed: " + e); }
+}
+
 const btnMin = document.querySelector(".win-min");
 const btnMax = document.querySelector(".win-max");
 const btnClose = document.querySelector(".win-close");
 
-if (btnMin) {
-  btnMin.addEventListener("click", () =>
-    window.__TAURI__.invoke("minimize_window")
-  );
-}
-if (btnMax) {
-  btnMax.addEventListener("click", () =>
-    window.__TAURI__.invoke("toggle_maximize_window")
-  );
-}
-if (btnClose) {
-  btnClose.addEventListener("click", () =>
-    window.__TAURI__.invoke("close_window")
-  );
-}
+if (btnMin) btnMin.addEventListener("click", winMin);
+if (btnMax) btnMax.addEventListener("click", winMax);
+if (btnClose) btnClose.addEventListener("click", winClose);
 
 // Clear status on fresh input so the UI feels responsive.
 artistInput.addEventListener("input", () => {

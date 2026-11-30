@@ -30,6 +30,11 @@ Thumbs.db
 .env.local
 .env.*.local
 
+# Node / npm
+/node_modules/
+/src/node_modules/
+package-lock.json
+
 # Logs
 *.log
 npm-debug.log*
