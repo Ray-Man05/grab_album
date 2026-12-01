@@ -1,4 +1,5 @@
 {
+  "$schema": "https://schema.tauri.app/config/2",
   "productName": "Download Album",
   "version": "0.1.0",
   "identifier": "com.rayane.downloadalbum",
@@ -6,18 +7,23 @@
     "frontendDist": "../src/frontend"
   },
   "app": {
+    "withGlobalTauri": true,
     "security": {
-      "csp": "default-src 'self';"
+      "csp": null
     },
     "windows": [
       {
+        "label": "main",
         "title": "Download Album",
         "width": 900,
-        "height": 620,
+        "height": 640,
+        "minWidth": 720,
+        "minHeight": 520,
         "resizable": true,
         "fullscreen": false,
         "decorations": false,
-        "transparent": false
+        "transparent": false,
+        "center": true
       }
     ]
   },

@@ -8,87 +8,126 @@
   </head>
   <body>
     <div class="app">
-      <!-- Custom title bar / header -->
-      <header class="app-header" id="app-header">
-        <div class="drag-region" id="drag-region">
-          <div class="app-brand">
-            <svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" stroke="#89b4fa" />
+      <!-- Custom title bar (decorations: false) -->
+      <header class="titlebar" data-tauri-drag-region>
+        <div class="brand" data-tauri-drag-region>
+          <svg class="brand-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" stroke="#89b4fa" stroke-width="1.6" opacity="0.55" />
+            <path
+              d="M12 6.5v7.2m0 0 2.9-2.6M12 13.7l-2.9-2.6M8.2 17h7.6"
+              stroke="#89b4fa"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span class="brand-name" data-tauri-drag-region>Download Album</span>
+        </div>
+
+        <div class="titlebar-spacer" data-tauri-drag-region></div>
+
+        <div class="window-controls">
+          <button class="win-btn" data-action="minimize" aria-label="Minimize" title="Minimize">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6h7" /></svg>
+          </button>
+          <button class="win-btn" data-action="maximize" aria-label="Maximize" title="Maximize">
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              <rect x="2.75" y="2.75" width="6.5" height="6.5" rx="1.2" />
             </svg>
-            <div class="app-info">
-              <div class="app-name">Download Album</div>
-              <div class="app-version">v0.1.0</div>
-            </div>
-          </div>
-          <div class="app-spacer"></div>
-          <div class="window-controls">
-            <button class="win-btn win-min" aria-label="Minimize">&#x2012;</button>
-            <button class="win-btn win-max" aria-label="Maximize">&#x25a1;</button>
-            <button class="win-btn win-close" aria-label="Close">&#x2716;</button>
-          </div>
+          </button>
+          <button class="win-btn win-close" data-action="close" aria-label="Close" title="Close">
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M3.2 3.2l5.6 5.6M8.8 3.2l-5.6 5.6" />
+            </svg>
+          </button>
         </div>
       </header>
 
-      <main class="app-body">
-        <div class="content">
+      <main class="main">
+        <section class="hero">
+          <span class="badge">MusicBrainz verified tracklists</span>
+          <h1>Download an album</h1>
+          <p class="hero-sub">
+            Enter an artist and album. Tracks are fetched from YouTube, tagged with
+            proper metadata, and filed under
+            <code>Music/&lt;Artist&gt;/&lt;Album&gt;</code>.
+          </p>
+        </section>
 
-          <!-- Centered branding block -->
-          <div class="logo-block">
-            <svg class="logo" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="32" cy="32" r="24" fill="#1e1e2e" stroke="#45475a" stroke-width="1" />
-              <path d="M32 14l3.09 6.26L42 24l-5 4.87 1.18 6.88L32 37.77l-6.18 3.25L22 34.14 12 24l6.91-1.01L32 14z" fill="#89b4fa" opacity="0.9" />
-              <circle cx="32" cy="32" r="4" fill="#89b4fa" opacity="0.6" />
+        <form id="album-form" class="card" novalidate>
+          <div class="fields">
+            <div class="field">
+              <label for="artist">Artist<span class="label-hint">optional</span></label>
+              <div class="input-wrap">
+                <input
+                  id="artist"
+                  name="artist"
+                  type="text"
+                  placeholder="Radiohead"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-autocomplete="list"
+                />
+                <ul class="suggestions" id="artist-suggestions" role="listbox" hidden></ul>
+              </div>
+              <span class="error" id="artist-error"></span>
+            </div>
+
+            <div class="field">
+              <label for="album">Album</label>
+              <div class="input-wrap">
+                <input
+                  id="album"
+                  name="album"
+                  type="text"
+                  placeholder="OK Computer"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-autocomplete="list"
+                  autofocus
+                />
+                <ul class="suggestions" id="album-suggestions" role="listbox" hidden></ul>
+              </div>
+              <span class="error" id="album-error"></span>
+            </div>
+          </div>
+
+          <button class="btn-primary" id="submit-btn" type="submit">
+            <svg class="btn-icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M8 2.5v7m0 0L5.2 6.7M8 9.5l2.8-2.8M3 11.5v1a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
             </svg>
-            <p class="logo-caption">Artist &amp; Album &rarr; YouTube &rarr; Music/&lt;Artist&gt;/&lt;Album&gt;</p>
+            <span class="btn-label">Download</span>
+          </button>
+        </form>
+
+        <section class="status" id="status-panel" hidden>
+          <div class="status-head">
+            <span class="status-text" id="status-text">Starting…</span>
+            <span class="status-count" id="status-count"></span>
           </div>
-
-          <form id="album-form" novalidate class="album-form">
-            <div class="fields-row">
-              <div class="field artist">
-                <label for="artist">Artist</label>
-                <input id="artist" type="text" placeholder="e.g. Radiohead" required />
-                <span class="error" id="artist-error"></span>
-                <div class="suggestions" id="artist-suggestions" hidden></div>
-              </div>
-
-              <div class="field album">
-                <label for="album">Album</label>
-                <input id="album" type="text" placeholder="e.g. OK Computer" required />
-                <span class="error" id="album-error"></span>
-                <div class="suggestions" id="album-suggestions" hidden></div>
-              </div>
-            </div>
-
-            <button type="submit" id="submit-btn" class="btn btn-primary">Download</button>
-          </form>
-
-          <div class="status-panel" id="status-panel" hidden>
-            <div class="status-row">
-              <span class="status-label">Status</span>
-              <span id="status-text" class="status-value">Idle</span>
-            </div>
-            <div class="status-row">
-              <span class="status-label">Progress</span>
-              <div class="progress">
-                <div id="progress-bar" class="progress-fill"></div>
-              </div>
-            </div>
-            <div class="status-row log-row">
-              <span class="status-label">Log</span>
-              <pre id="log"></pre>
-            </div>
+          <div class="progress">
+            <div class="progress-fill" id="progress-bar"></div>
           </div>
-
-        </div>
+          <pre class="log" id="log"></pre>
+          <button class="btn-ghost" id="open-folder" type="button" hidden>
+            Open folder
+          </button>
+        </section>
       </main>
 
-      <footer class="app-footer">
-        <div class="footer-left" id="footer-left">Ready</div>
-        <div class="footer-right">
-          <a href="https://github.com" target="_blank" rel="noopener noreferrer" class="footer-link">GitHub</a>
-          <span class="footer-divider">|</span>
-          <span class="footer-license">MIT License</span>
-        </div>
+      <footer class="footer">
+        <span class="env" id="env">
+          <span class="dot" id="env-dot"></span>
+          <span id="env-text">Checking tools…</span>
+        </span>
+        <span class="footer-meta">yt-dlp · ffmpeg · MusicBrainz</span>
       </footer>
     </div>
 

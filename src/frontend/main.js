@@ -1,264 +1,539 @@
-// Wait for the Tauri API to be injected by the webview before invoking commands.
-async function tauriInvoke(cmd, args) {
-  let attempts = 0;
-  while (typeof window === "undefined" || !window.__TAURI__) {
-    if (attempts++ > 200) {
-      throw new Error("Tauri API (__TAURI__) not available — is this running inside Tauri?");
-    }
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  return window.__TAURI__.invoke(cmd, args);
-}
+/* Download Album — frontend logic
+ * Talks to the Rust backend over Tauri's IPC bridge.
+ */
+(() => {
+  "use strict";
 
-const form = document.getElementById("album-form");
-const artistInput = document.getElementById("artist");
-const albumInput = document.getElementById("album");
-const submitBtn = document.getElementById("submit-btn");
-const statusPanel = document.getElementById("status-panel");
-const statusText = document.getElementById("status-text");
-const progressBar = document.getElementById("progress-bar");
-const logEl = document.getElementById("log");
-const artistError = document.getElementById("artist-error");
-const albumError = document.getElementById("album-error");
-const artistSuggestions = document.getElementById("artist-suggestions");
-const albumSuggestions = document.getElementById("album-suggestions");
+  // -------------------------------------------------------------------------
+  // DOM
+  // -------------------------------------------------------------------------
+  const form = document.getElementById("album-form");
+  const artistInput = document.getElementById("artist");
+  const albumInput = document.getElementById("album");
+  const submitBtn = document.getElementById("submit-btn");
+  const submitLabel = submitBtn.querySelector(".btn-label");
+  const artistError = document.getElementById("artist-error");
+  const albumError = document.getElementById("album-error");
+  const statusPanel = document.getElementById("status-panel");
+  const statusText = document.getElementById("status-text");
+  const statusCount = document.getElementById("status-count");
+  const progressBar = document.getElementById("progress-bar");
+  const logEl = document.getElementById("log");
+  const openFolderBtn = document.getElementById("open-folder");
+  const envDot = document.getElementById("env-dot");
+  const envText = document.getElementById("env-text");
 
-let logCount = 0;
-let artistDebounce = null;
-let albumDebounce = null;
-let currentArtistInput = "";
-let currentAlbumInput = "";
+  // -------------------------------------------------------------------------
+  // Tauri bridge
+  // -------------------------------------------------------------------------
+  // Tauri v2 injects `window.__TAURI__` when `app.withGlobalTauri` is enabled.
+  // The invoke entry point lives at `__TAURI__.core.invoke`; older builds expose
+  // it at the top level, and `__TAURI_INTERNALS__.invoke` always exists. Resolve
+  // whichever is present instead of betting on one shape.
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function clearErrors() {
-  artistError.textContent = "";
-  albumError.textContent = "";
-  artistInput.classList.remove("error-input");
-  albumInput.classList.remove("error-input");
-}
+  let bridgePromise = null;
 
-function setFieldError(inputId, errorEl, message) {
-  const input = document.getElementById(inputId);
-  errorEl.textContent = message;
-  input.classList.add("error-input");
-}
-
-function log(message) {
-  const line = document.createElement("div");
-  line.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
-  logEl.appendChild(line);
-  logEl.scrollTop = logEl.scrollHeight;
-  logCount += 1;
-  if (logCount > 200) {
-    logEl.removeChild(logEl.firstElementChild);
-    logCount -= 1;
-  }
-}
-
-function setStatus(text, pct) {
-  statusText.textContent = text;
-  if (typeof pct === "number") {
-    progressBar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
-  }
-}
-
-function showPanel(show) {
-  statusPanel.hidden = !show;
-}
-
-// ---------------------------------------------------------------------------
-// Autocomplete
-// ---------------------------------------------------------------------------
-
-function renderSuggestions(container, items, onSelect) {
-  container.innerHTML = "";
-  if (items.length === 0) {
-    container.hidden = true;
-    return;
-  }
-  container.hidden = false;
-  items.forEach((item) => {
-    const li = document.createElement("li");
-    const meta =
-      item.date || item.country
-        ? `${[item.date, item.country].filter(Boolean).join(" · ")}`
-        : "";
-    li.innerHTML = `<div>${escapeHtml(item.title)}</div>${meta ? `<div class="sugg-meta">${escapeHtml(meta)}</div>` : ""}`;
-    li.addEventListener("click", () => {
-      onSelect(item);
-      container.hidden = true;
-    });
-    container.appendChild(li);
-  });
-}
-
-function escapeHtml(text) {
-  const div = document.createElement("div");
-  div.textContent = text;
-  return div.innerHTML;
-}
-
-async function fetchArtistSuggestions(query) {
-  if (!query || query.trim().length < 1) {
-    artistSuggestions.hidden = true;
-    return;
-  }
-  try {
-    const artists = await tauriInvoke("search_artists", {
-      query: query.trim(),
-      limit: 8,
-    });
-    renderSuggestions(artistSuggestions, artists, (artist) => {
-      artistInput.value = artist.name;
-      artistSuggestions.hidden = true;
-    });
-  } catch (e) {
-    log("artist search failed: " + String(e));
-  }
-}
-
-async function fetchAlbumSuggestions(artist, album) {
-  if (!album || album.trim().length < 1) {
-    albumSuggestions.hidden = true;
-    return;
-  }
-  try {
-    const releases = await tauriInvoke("search_albums", {
-      artist: artist.trim(),
-      album: album.trim(),
-      limit: 8,
-    });
-    renderSuggestions(albumSuggestions, releases, (release) => {
-      albumInput.value = release.title;
-      if (release.artist && !artistInput.value) {
-        artistInput.value = release.artist;
+  async function resolveBridge() {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const global = window.__TAURI__;
+      if (global && global.core && typeof global.core.invoke === "function") {
+        return {
+          invoke: global.core.invoke.bind(global.core),
+          listen: global.event && typeof global.event.listen === "function"
+            ? global.event.listen.bind(global.event)
+            : null,
+        };
       }
-      albumSuggestions.hidden = true;
-    });
-  } catch (e) {
-    log("album search failed: " + String(e));
-  }
-}
-
-artistInput.addEventListener("input", (e) => {
-  const val = e.target.value;
-  currentArtistInput = val;
-  clearErrors();
-  if (artistDebounce) clearTimeout(artistDebounce);
-  artistDebounce = setTimeout(() => {
-    if (val === currentArtistInput) {
-      fetchArtistSuggestions(val);
+      if (global && typeof global.invoke === "function") {
+        return {
+          invoke: global.invoke.bind(global),
+          listen: global.event && typeof global.event.listen === "function"
+            ? global.event.listen.bind(global.event)
+            : null,
+        };
+      }
+      const internals = window.__TAURI_INTERNALS__;
+      if (internals && typeof internals.invoke === "function") {
+        return {
+          invoke: (cmd, args) => internals.invoke(cmd, args),
+          listen: null,
+        };
+      }
+      await sleep(40);
     }
-  }, 250);
-});
-
-albumInput.addEventListener("input", (e) => {
-  const val = e.target.value;
-  currentAlbumInput = val;
-  clearErrors();
-  if (albumDebounce) clearTimeout(albumDebounce);
-  albumDebounce = setTimeout(() => {
-    if (val === currentAlbumInput) {
-      fetchAlbumSuggestions(artistInput.value, val);
-    }
-  }, 250);
-});
-
-// Close suggestions when clicking outside
-document.addEventListener("click", (e) => {
-  if (!artistInput.contains(e.target) && !artistSuggestions.contains(e.target)) {
-    artistSuggestions.hidden = true;
-  }
-  if (!albumInput.contains(e.target) && !albumSuggestions.contains(e.target)) {
-    albumSuggestions.hidden = true;
-  }
-});
-
-// ---------------------------------------------------------------------------
-// Download
-// ---------------------------------------------------------------------------
-
-async function onSubmit(event) {
-  event.preventDefault();
-  clearErrors();
-  artistSuggestions.hidden = true;
-  albumSuggestions.hidden = true;
-
-  const artist = artistInput.value.trim();
-  const album = albumInput.value.trim();
-
-  if (!artist) {
-    return setFieldError("artist", artistError, "Artist is required.");
-  }
-  if (!album) {
-    return setFieldError("album", albumError, "Album is required.");
+    throw new Error(
+      "Tauri IPC bridge unavailable — the app must run inside the Tauri window."
+    );
   }
 
-  submitBtn.disabled = true;
-  submitBtn.textContent = "Downloading…";
-  showPanel(true);
-  setStatus("Starting…", 0);
-  log(`Lookup: ${artist} — ${album}`);
+  function bridge() {
+    if (!bridgePromise) bridgePromise = resolveBridge();
+    return bridgePromise;
+  }
 
-  try {
-    const result = await tauriInvoke("download_album", {
-      artist,
-      album,
+  async function invoke(cmd, args) {
+    const api = await bridge();
+    return api.invoke(cmd, args);
+  }
+
+  // -------------------------------------------------------------------------
+  // Logging / status
+  // -------------------------------------------------------------------------
+  const MAX_LOG_LINES = 150;
+
+  function log(message) {
+    const line = document.createElement("div");
+    const time = new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
     });
-    setStatus("Finished", 100);
-    log(String(result));
-  } catch (err) {
-    setStatus("Error", 0);
-    log(`ERROR: ${err}`);
-  } finally {
-    submitBtn.disabled = false;
-    submitBtn.textContent = "Download";
+    line.textContent = `[${time}] ${message}`;
+    logEl.appendChild(line);
+    while (logEl.childElementCount > MAX_LOG_LINES) {
+      logEl.removeChild(logEl.firstElementChild);
+    }
+    logEl.scrollTop = logEl.scrollHeight;
   }
-}
 
-form.addEventListener("submit", onSubmit);
+  function setStatus(text, { count = "", progress = null, error = false } = {}) {
+    statusText.textContent = text;
+    statusText.classList.toggle("error", error);
+    statusCount.textContent = count;
+    progressBar.classList.toggle("error", error);
+    if (progress !== null) {
+      const pct = Math.max(0, Math.min(100, progress));
+      progressBar.style.width = `${pct}%`;
+    }
+  }
 
-// Window controls (custom title bar)
-async function winMin() {
-  try {
-    log("→ minimize_window");
-    await tauriInvoke("minimize_window");
-  } catch (e) {
-    log("minimize failed: " + String(e));
+  function showStatus(show) {
+    statusPanel.hidden = !show;
   }
-}
-async function winMax() {
-  try {
-    log("→ toggle_maximize_window");
-    await tauriInvoke("toggle_maximize_window");
-  } catch (e) {
-    log("maximize failed: " + String(e));
-  }
-}
-async function winClose() {
-  try {
-    log("→ close_window");
-    await tauriInvoke("close_window");
-  } catch (e) {
-    log("close failed: " + String(e));
-  }
-}
 
-const btnMin = document.querySelector(".win-min");
-const btnMax = document.querySelector(".win-max");
-const btnClose = document.querySelector(".win-close");
-
-if (btnMin) btnMin.addEventListener("click", winMin);
-if (btnMax) btnMax.addEventListener("click", winMax);
-if (btnClose) btnClose.addEventListener("click", winClose);
-
-// Clear status on fresh input so the UI feels responsive.
-artistInput.addEventListener("input", () => {
-  if (statusPanel.hidden === false && statusText.textContent === "Idle") {
-    showPanel(false);
+  // -------------------------------------------------------------------------
+  // Validation
+  // -------------------------------------------------------------------------
+  function clearErrors() {
+    artistError.textContent = "";
+    albumError.textContent = "";
+    artistInput.classList.remove("error-input");
+    albumInput.classList.remove("error-input");
   }
-});
-albumInput.addEventListener("input", () => {
-  if (statusPanel.hidden === false && statusText.textContent === "Idle") {
-    showPanel(false);
+
+  function fieldError(input, errorEl, message) {
+    errorEl.textContent = message;
+    input.classList.add("error-input");
+    input.focus();
+    return false;
   }
-});
+
+  // -------------------------------------------------------------------------
+  // Autocomplete
+  // -------------------------------------------------------------------------
+  const SUGGEST_DEBOUNCE = 260;
+
+  /**
+   * Place a fixed-position dropdown right under its input, flipping above it
+   * when there is more room up top. Using `position: fixed` keeps the list from
+   * being clipped by the scrolling `<main>` and avoids adding a scrollbar.
+   */
+  function positionSuggestions(list, input) {
+    const rect = input.getBoundingClientRect();
+    const gap = 6;
+    // The list should never cover the footer, so treat the footer's top edge as
+    // the bottom of the usable area.
+    const footer = document.querySelector(".footer");
+    const bottomLimit = footer
+      ? footer.getBoundingClientRect().top
+      : window.innerHeight;
+    const spaceBelow = bottomLimit - rect.bottom - gap;
+    const spaceAbove = rect.top - gap;
+    const flip = spaceBelow < 140 && spaceAbove > spaceBelow;
+    const available = Math.max(120, flip ? spaceAbove : spaceBelow);
+
+    list.style.width = `${rect.width}px`;
+    list.style.left = `${rect.left}px`;
+    list.style.maxHeight = `${Math.min(260, available - 8)}px`;
+    if (flip) {
+      list.style.top = "auto";
+      list.style.bottom = `${window.innerHeight - rect.top + gap}px`;
+    } else {
+      list.style.bottom = "auto";
+      list.style.top = `${rect.bottom + gap}px`;
+    }
+  }
+
+  /**
+   * Render a dropdown.
+   * @param {HTMLElement} list  the <ul>
+   * @param {HTMLElement} input the associated <input>
+   * @param {Array<{label: string, meta?: string, value: any}>} items
+   * @param {(value: any) => void} onPick
+   */
+  function renderSuggestions(list, input, items, onPick) {
+    list.textContent = "";
+    list._items = items;
+    list._onPick = onPick;
+    list._highlight = -1;
+
+    if (!items.length) {
+      list.hidden = true;
+      return;
+    }
+
+    items.forEach((item, index) => {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option");
+      li.dataset.index = String(index);
+      const title = document.createElement("div");
+      title.textContent = item.label;
+      li.appendChild(title);
+      if (item.meta) {
+        const meta = document.createElement("div");
+        meta.className = "sugg-meta";
+        meta.textContent = item.meta;
+        li.appendChild(meta);
+      }
+      // mousedown (not click) so the input's blur doesn't hide the list first.
+      li.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        pickSuggestion(list, index);
+      });
+      list.appendChild(li);
+    });
+
+    list.hidden = false;
+    positionSuggestions(list, input);
+  }
+
+  function pickSuggestion(list, index) {
+    const items = list._items || [];
+    const item = items[index];
+    if (!item) return;
+    list.hidden = true;
+    list._onPick(item.value);
+  }
+
+  function moveHighlight(list, delta) {
+    const items = list._items || [];
+    if (!items.length || list.hidden) return;
+    const nodes = Array.from(list.children);
+    let next = list._highlight + delta;
+    if (next < 0) next = nodes.length - 1;
+    if (next >= nodes.length) next = 0;
+    nodes.forEach((node) => node.classList.remove("highlighted"));
+    nodes[next].classList.add("highlighted");
+    nodes[next].scrollIntoView({ block: "nearest" });
+    list._highlight = next;
+  }
+
+  function bindSuggestKeys(input, list) {
+    input.addEventListener("keydown", (event) => {
+      if (list.hidden) return;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        moveHighlight(list, 1);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        moveHighlight(list, -1);
+      } else if (event.key === "Enter" && list._highlight >= 0) {
+        event.preventDefault();
+        pickSuggestion(list, list._highlight);
+      } else if (event.key === "Escape") {
+        list.hidden = true;
+      }
+    });
+  }
+
+  let artistTimer = null;
+  let albumTimer = null;
+  let artistReq = 0;
+  let albumReq = 0;
+
+  async function loadArtistSuggestions(query) {
+    const token = ++artistReq;
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      artistList.hidden = true;
+      return;
+    }
+    try {
+      const artists = await invoke("search_artists", { query: trimmed, limit: 8 });
+      if (token !== artistReq) return;
+      renderSuggestions(
+        artistList,
+        artistInput,
+        artists.map((artist) => ({
+          label: artist.name,
+          meta: artist.sort_name && artist.sort_name !== artist.name ? artist.sort_name : "",
+          value: artist,
+        })),
+        (artist) => {
+          artistInput.value = artist.name;
+          clearErrors();
+          albumInput.focus();
+        }
+      );
+    } catch (err) {
+      if (token === artistReq) log(`artist search failed: ${err}`);
+    }
+  }
+
+  async function loadAlbumSuggestions(artistHint, query) {
+    const token = ++albumReq;
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      albumList.hidden = true;
+      return;
+    }
+    try {
+      const releases = await invoke("search_albums", {
+        artist: (artistHint || "").trim(),
+        album: trimmed,
+        limit: 8,
+      });
+      if (token !== albumReq) return;
+      renderSuggestions(
+        albumList,
+        albumInput,
+        releases.map((release) => ({
+          label: release.title,
+          meta: [release.artist, release.date, release.country]
+            .filter(Boolean)
+            .join(" · "),
+          value: release,
+        })),
+        (release) => {
+          albumInput.value = release.title;
+          if (!artistInput.value.trim() && release.artist) {
+            artistInput.value = release.artist;
+          }
+          clearErrors();
+        }
+      );
+    } catch (err) {
+      if (token === albumReq) log(`album search failed: ${err}`);
+    }
+  }
+
+  const artistList = document.getElementById("artist-suggestions");
+  const albumList = document.getElementById("album-suggestions");
+
+  artistInput.addEventListener("input", () => {
+    clearErrors();
+    clearTimeout(artistTimer);
+    artistTimer = setTimeout(() => loadArtistSuggestions(artistInput.value), SUGGEST_DEBOUNCE);
+  });
+
+  albumInput.addEventListener("input", () => {
+    clearErrors();
+    clearTimeout(albumTimer);
+    albumTimer = setTimeout(
+      () => loadAlbumSuggestions(artistInput.value, albumInput.value),
+      SUGGEST_DEBOUNCE
+    );
+  });
+
+  artistInput.addEventListener("focus", () => {
+    albumList.hidden = true;
+    if (artistList._items && artistList._items.length) {
+      artistList.hidden = false;
+      positionSuggestions(artistList, artistInput);
+    }
+  });
+  albumInput.addEventListener("focus", () => {
+    artistList.hidden = true;
+    if (albumList._items && albumList._items.length) {
+      albumList.hidden = false;
+      positionSuggestions(albumList, albumInput);
+    }
+  });
+
+  // A fixed-position dropdown would drift if the page moves underneath it.
+  const hideSuggestions = () => {
+    artistList.hidden = true;
+    albumList.hidden = true;
+  };
+  window.addEventListener("resize", hideSuggestions);
+  window.addEventListener("scroll", hideSuggestions, true);
+
+  bindSuggestKeys(artistInput, artistList);
+  bindSuggestKeys(albumInput, albumList);
+
+  document.addEventListener("pointerdown", (event) => {
+    if (!artistList.contains(event.target) && event.target !== artistInput) {
+      artistList.hidden = true;
+    }
+    if (!albumList.contains(event.target) && event.target !== albumInput) {
+      albumList.hidden = true;
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Progress events
+  // -------------------------------------------------------------------------
+  const STAGE_PROGRESS = {
+    lookup: 6,
+    plan: 10,
+    artwork: 12,
+  };
+
+  function handleProgress(payload) {
+    const { stage, current, total, message } = payload || {};
+    const base = STAGE_PROGRESS[stage] || 0;
+    let pct = base;
+    let count = "";
+
+    if (stage === "track" || stage === "track-done" || stage === "skip" || stage === "track-error") {
+      pct = total > 0 ? 12 + (current / total) * 86 : 12;
+      count = total > 0 ? `${Math.min(current, total)}/${total}` : "";
+    } else if (stage === "done") {
+      pct = 100;
+      count = total > 0 ? `${total}/${total}` : "";
+    }
+
+    const isError = stage === "track-error";
+    setStatus(message || "Working…", { count, progress: pct, error: isError && current === total });
+    if (message) log(message);
+  }
+
+  // -------------------------------------------------------------------------
+  // Download
+  // -------------------------------------------------------------------------
+  let busy = false;
+  let lastDestination = "";
+
+  function setBusy(isBusy) {
+    busy = isBusy;
+    submitBtn.disabled = isBusy;
+    submitBtn.classList.toggle("busy", isBusy);
+    submitLabel.textContent = isBusy ? "Downloading…" : "Download";
+  }
+
+  async function onSubmit(event) {
+    event.preventDefault();
+    if (busy) return;
+    clearErrors();
+    artistList.hidden = true;
+    albumList.hidden = true;
+
+    const artist = artistInput.value.trim();
+    const album = albumInput.value.trim();
+
+    if (!album) {
+      fieldError(albumInput, albumError, "Enter an album name.");
+      return;
+    }
+
+    setBusy(true);
+    showStatus(true);
+    openFolderBtn.hidden = true;
+    logEl.textContent = "";
+    setStatus("Starting…", { progress: 2 });
+    log(`Looking up "${album}"${artist ? ` by ${artist}` : ""}`);
+
+    try {
+      const summary = await invoke("download_album", { artist, album });
+      lastDestination = summary.destination || "";
+      const failed = Array.isArray(summary.failed) ? summary.failed : [];
+      if (failed.length) {
+        setStatus(
+          `Finished with ${failed.length} failed track${failed.length === 1 ? "" : "s"}`,
+          { count: `${summary.downloaded} saved`, progress: 100, error: false }
+        );
+        failed.forEach((entry) => log(`FAILED: ${entry}`));
+      } else {
+        setStatus("Finished", { count: `${summary.downloaded} tracks`, progress: 100 });
+      }
+      log(`Saved to ${summary.destination}`);
+      openFolderBtn.hidden = !lastDestination;
+    } catch (err) {
+      setStatus(String(err), { progress: 0, error: true });
+      log(`ERROR: ${err}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  form.addEventListener("submit", onSubmit);
+
+  openFolderBtn.addEventListener("click", async () => {
+    if (!lastDestination) return;
+    try {
+      await invoke("open_folder", { path: lastDestination });
+    } catch (err) {
+      log(`Could not open folder: ${err}`);
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Window controls
+  // -------------------------------------------------------------------------
+  const ACTIONS = {
+    minimize: "minimize_window",
+    maximize: "toggle_maximize_window",
+    close: "close_window",
+  };
+
+  document.querySelectorAll(".win-btn").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const command = ACTIONS[button.dataset.action];
+      if (!command) return;
+      try {
+        await invoke(command);
+      } catch (err) {
+        log(`${button.dataset.action} failed: ${err}`);
+      }
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Boot: verify the bridge + external tools
+  // -------------------------------------------------------------------------
+  async function checkEnvironment() {
+    try {
+      const status = await invoke("check_environment");
+      const missing = [];
+      if (!status.yt_dlp) missing.push("yt-dlp");
+      if (!status.ffmpeg) missing.push("ffmpeg");
+
+      if (missing.length === 0) {
+        envDot.className = "dot ok";
+        envText.textContent = "Tools ready";
+        envText.title = `yt-dlp: ${status.yt_dlp}\nffmpeg: ${status.ffmpeg}\nMusic: ${status.music_dir}`;
+      } else {
+        envDot.className = "dot warn";
+        envText.textContent = `Missing ${missing.join(" & ")}`;
+        envText.title = `Set YT_DLP_PATH / FFMPEG_PATH or install them on your PATH.\nMusic: ${status.music_dir}`;
+        log(`Warning: ${missing.join(" and ")} not found — downloads will fail.`);
+      }
+    } catch (err) {
+      envDot.className = "dot warn";
+      envText.textContent = "Backend unavailable";
+      log(`Backend check failed: ${err}`);
+    }
+  }
+
+  async function boot() {
+    try {
+      const api = await bridge();
+      if (api.listen) {
+        await api.listen("download-progress", (event) => handleProgress(event.payload));
+      } else {
+        log("Progress events unavailable; only the final result will be shown.");
+      }
+      await checkEnvironment();
+    } catch (err) {
+      envDot.className = "dot warn";
+      envText.textContent = "Backend unavailable";
+      showStatus(true);
+      setStatus("Backend unavailable", { error: true });
+      log(String(err));
+    }
+  }
+
+  boot();
+})();
