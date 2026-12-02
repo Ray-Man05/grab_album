@@ -2,7 +2,7 @@ use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::time::sleep;
@@ -49,6 +49,11 @@ pub struct MusicBrainz {
     /// unusable, stop paying the failed-connect penalty on every request.
     prefer_ipv4: Arc<AtomicBool>,
     last_request: Arc<Mutex<Option<Instant>>>,
+    /// Sequence numbers for the two autocomplete fields: when a newer query
+    /// arrives, older in-flight ones notice and stop instead of queueing a
+    /// request per keystroke behind the rate limiter.
+    release_seq: Arc<AtomicU64>,
+    artist_seq: Arc<AtomicU64>,
     search: SearchSettings,
     network: NetworkSettings,
     cache: Arc<Mutex<HashMap<String, CacheEntry>>>,
@@ -58,6 +63,20 @@ pub struct MusicBrainz {
 struct CacheEntry {
     stored: Instant,
     items: Vec<ReleaseSuggestion>,
+}
+
+/// Tells an in-flight interactive request whether the user has typed again.
+/// Stale requests return immediately instead of waiting for a rate-limit slot.
+#[derive(Clone, Copy)]
+struct StaleCheck<'a> {
+    seq: &'a AtomicU64,
+    mine: u64,
+}
+
+impl StaleCheck<'_> {
+    fn stale(self) -> bool {
+        self.seq.load(Ordering::Relaxed) != self.mine
+    }
 }
 
 impl MusicBrainz {
@@ -77,32 +96,46 @@ impl MusicBrainz {
             ipv4_client,
             prefer_ipv4: Arc::new(AtomicBool::new(false)),
             last_request: Arc::new(Mutex::new(None)),
+            release_seq: Arc::new(AtomicU64::new(0)),
+            artist_seq: Arc::new(AtomicU64::new(0)),
             search: settings.search,
             network: settings.network,
             cache: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
-    /// Serialise requests so we never exceed MusicBrainz's rate limit.
-    async fn throttle(&self) {
-        let wait = {
-            let mut slot = match self.last_request.lock() {
-                Ok(slot) => slot,
-                Err(poisoned) => poisoned.into_inner(),
+    /// Wait for a free rate-limit slot, giving up when the query is stale.
+    /// Returns `false` when the caller should stop.
+    async fn throttle(&self, check: Option<StaleCheck<'_>>) -> bool {
+        loop {
+            if check.is_some_and(StaleCheck::stale) {
+                return false;
+            }
+            let wait = {
+                let mut slot = match self.last_request.lock() {
+                    Ok(slot) => slot,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                let now = Instant::now();
+                match *slot {
+                    Some(previous) => {
+                        let interval = self.network.min_interval();
+                        let elapsed = now.duration_since(previous);
+                        if elapsed >= interval {
+                            *slot = Some(now);
+                            return true;
+                        }
+                        interval - elapsed
+                    }
+                    None => {
+                        *slot = Some(now);
+                        return true;
+                    }
+                }
             };
-            let now = Instant::now();
-            let wait = slot
-                .map(|previous| {
-                    self.network
-                        .min_interval()
-                        .saturating_sub(now.duration_since(previous))
-                })
-                .unwrap_or(Duration::ZERO);
-            *slot = Some(now + wait);
-            wait
-        };
-        if !wait.is_zero() {
-            sleep(wait).await;
+            if !wait.is_zero() {
+                sleep(wait).await;
+            }
         }
     }
 
@@ -111,20 +144,33 @@ impl MusicBrainz {
         &self,
         url: &str,
     ) -> Result<T, Box<dyn std::error::Error>> {
-        self.get_json_attempts(url, self.network.max_attempts).await
+        match self
+            .get_json_attempts(url, self.network.max_attempts, None)
+            .await?
+        {
+            Some(value) => Ok(value),
+            None => Err(boxed_error("MusicBrainz request cancelled")),
+        }
     }
 
     /// `get_json` with an explicit attempt budget (interactive searches use a
-    /// smaller one so the UI is not blocked by a busy server).
+    /// smaller one so the UI is not blocked by a busy server). `None` means the
+    /// request was abandoned because a newer query replaced it.
     async fn get_json_attempts<T: DeserializeOwned>(
         &self,
         url: &str,
         attempts: usize,
-    ) -> Result<T, Box<dyn std::error::Error>> {
+        check: Option<StaleCheck<'_>>,
+    ) -> Result<Option<T>, Box<dyn std::error::Error>> {
         let mut last_error = String::from("MusicBrainz request failed");
 
         for attempt in 1..=attempts {
-            self.throttle().await;
+            if check.is_some_and(StaleCheck::stale) {
+                return Ok(None);
+            }
+            if !self.throttle(check).await {
+                return Ok(None);
+            }
 
             let client = if self.prefer_ipv4.load(Ordering::Relaxed) {
                 &self.ipv4_client
@@ -166,6 +212,7 @@ impl MusicBrainz {
                 }
 
                 return serde_json::from_value(value)
+                    .map(Some)
                     .map_err(|err| boxed_error(format!("unexpected MusicBrainz payload: {err}")));
             }
 
@@ -203,7 +250,16 @@ impl MusicBrainz {
             self.search.fetch_limit
         );
 
-        let resp: ReleaseSearchResponse = self.search_json(&url).await?;
+        let mine = self.release_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let check = StaleCheck {
+            seq: &self.release_seq,
+            mine,
+        };
+        let Some(resp): Option<ReleaseSearchResponse> = self.search_json(&url, check).await? else {
+            // A newer keystroke replaced this query; its own request owns the
+            // result, so there is nothing to show here.
+            return Ok(Vec::new());
+        };
         let items = collapse_versions(resp.releases, &self.search);
         self.cache_put(key, &items);
         Ok(items)
@@ -229,7 +285,14 @@ impl MusicBrainz {
             self.search.max_results
         );
 
-        let resp: ArtistSearchResponse = self.search_json(&url).await?;
+        let mine = self.artist_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let check = StaleCheck {
+            seq: &self.artist_seq,
+            mine,
+        };
+        let Some(resp): Option<ArtistSearchResponse> = self.search_json(&url, check).await? else {
+            return Ok(Vec::new());
+        };
 
         Ok(resp
             .artists
@@ -247,10 +310,14 @@ impl MusicBrainz {
     async fn search_json<T: DeserializeOwned>(
         &self,
         url: &str,
-    ) -> Result<T, Box<dyn std::error::Error>> {
+        check: StaleCheck<'_>,
+    ) -> Result<Option<T>, Box<dyn std::error::Error>> {
         let deadline = Duration::from_secs(self.search.deadline_secs);
-        match tokio::time::timeout(deadline, self.get_json_attempts(url, self.search.attempts))
-            .await
+        match tokio::time::timeout(
+            deadline,
+            self.get_json_attempts(url, self.search.attempts, Some(check)),
+        )
+        .await
         {
             Ok(result) => result,
             Err(_) => Err(boxed_error(format!(
