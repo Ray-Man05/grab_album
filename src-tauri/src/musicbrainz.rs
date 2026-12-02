@@ -1,17 +1,19 @@
 use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::time::sleep;
 
+use crate::config::{NetworkSettings, SearchSettings, Settings, UiSettings};
+
 const MUSICBRAINZ_BASE: &str = "https://musicbrainz.org/ws/2/";
 const USER_AGENT: &str = "download-album/0.1.0 ( https://github.com/rayane/download-album )";
 
-/// MusicBrainz allows one request per second; stay comfortably under it.
-const MIN_REQUEST_INTERVAL: Duration = Duration::from_millis(1100);
-const MAX_ATTEMPTS: usize = 4;
+/// Recent search responses kept in memory so retyping a query is free.
+const CACHE_CAPACITY: usize = 64;
 
 fn boxed_error(message: impl Into<String>) -> Box<dyn std::error::Error> {
     Box::new(std::io::Error::new(
@@ -47,16 +49,26 @@ pub struct MusicBrainz {
     /// unusable, stop paying the failed-connect penalty on every request.
     prefer_ipv4: Arc<AtomicBool>,
     last_request: Arc<Mutex<Option<Instant>>>,
+    search: SearchSettings,
+    network: NetworkSettings,
+    cache: Arc<Mutex<HashMap<String, CacheEntry>>>,
+}
+
+#[derive(Clone)]
+struct CacheEntry {
+    stored: Instant,
+    items: Vec<ReleaseSuggestion>,
 }
 
 impl MusicBrainz {
-    pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn new(settings: Settings) -> Result<Self, Box<dyn std::error::Error>> {
+        let timeout = settings.network.timeout();
         let client = Client::builder()
-            .timeout(Duration::from_secs(20))
+            .timeout(timeout)
             .user_agent(USER_AGENT)
             .build()?;
         let ipv4_client = Client::builder()
-            .timeout(Duration::from_secs(20))
+            .timeout(timeout)
             .user_agent(USER_AGENT)
             .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
             .build()?;
@@ -65,6 +77,9 @@ impl MusicBrainz {
             ipv4_client,
             prefer_ipv4: Arc::new(AtomicBool::new(false)),
             last_request: Arc::new(Mutex::new(None)),
+            search: settings.search,
+            network: settings.network,
+            cache: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -77,7 +92,11 @@ impl MusicBrainz {
             };
             let now = Instant::now();
             let wait = slot
-                .map(|previous| MIN_REQUEST_INTERVAL.saturating_sub(now.duration_since(previous)))
+                .map(|previous| {
+                    self.network
+                        .min_interval()
+                        .saturating_sub(now.duration_since(previous))
+                })
                 .unwrap_or(Duration::ZERO);
             *slot = Some(now + wait);
             wait
@@ -92,9 +111,19 @@ impl MusicBrainz {
         &self,
         url: &str,
     ) -> Result<T, Box<dyn std::error::Error>> {
+        self.get_json_attempts(url, self.network.max_attempts).await
+    }
+
+    /// `get_json` with an explicit attempt budget (interactive searches use a
+    /// smaller one so the UI is not blocked by a busy server).
+    async fn get_json_attempts<T: DeserializeOwned>(
+        &self,
+        url: &str,
+        attempts: usize,
+    ) -> Result<T, Box<dyn std::error::Error>> {
         let mut last_error = String::from("MusicBrainz request failed");
 
-        for attempt in 1..=MAX_ATTEMPTS {
+        for attempt in 1..=attempts {
             self.throttle().await;
 
             let client = if self.prefer_ipv4.load(Ordering::Relaxed) {
@@ -108,7 +137,7 @@ impl MusicBrainz {
                 Err(err) => {
                     last_error = format!("network error: {}", describe(&err));
                     self.prefer_ipv4.store(true, Ordering::Relaxed);
-                    if attempt < MAX_ATTEMPTS {
+                    if attempt < attempts {
                         sleep(Duration::from_millis(700 * attempt as u64)).await;
                         continue;
                     }
@@ -129,7 +158,7 @@ impl MusicBrainz {
 
                 if let Some(message) = value.get("error").and_then(|e| e.as_str()) {
                     last_error = format!("MusicBrainz error: {message}");
-                    if attempt < MAX_ATTEMPTS {
+                    if attempt < attempts {
                         sleep(Duration::from_millis(800 * attempt as u64)).await;
                         continue;
                     }
@@ -145,7 +174,7 @@ impl MusicBrainz {
                 || status.as_u16() == 502
                 || status.as_u16() == 503
                 || status.as_u16() == 504;
-            if !retryable || attempt == MAX_ATTEMPTS {
+            if !retryable || attempt == attempts {
                 return Err(boxed_error(last_error));
             }
             sleep(Duration::from_millis(800 * attempt as u64)).await;
@@ -154,56 +183,53 @@ impl MusicBrainz {
         Err(boxed_error(last_error))
     }
 
-    /// Search releases by artist + album name, returning autocomplete-style suggestions.
+    /// Search releases by artist + album name, returning autocomplete-style
+    /// suggestions collapsed to one entry per album.
     pub async fn search_releases(
         &self,
         artist: &str,
         album: &str,
-        limit: u32,
     ) -> Result<Vec<ReleaseSuggestion>, Box<dyn std::error::Error>> {
-        let query = build_release_query(artist, album);
+        let key = cache_key(artist, album);
+        if let Some(items) = self.cache_get(&key) {
+            return Ok(items);
+        }
+
+        let query = build_release_query(artist, album, &self.search);
         let url = format!(
             "{}release?query={}&limit={}&fmt=json",
             MUSICBRAINZ_BASE,
             urlencoding::encode(&query),
-            limit
+            self.search.fetch_limit
         );
 
-        let resp: ReleaseSearchResponse = self.get_json(&url).await?;
-
-        let mut suggestions: Vec<ReleaseSuggestion> = resp
-            .releases
-            .into_iter()
-            .map(|r| ReleaseSuggestion {
-                score: r.score.unwrap_or(0),
-                artist: join_credits(&r.artist_credit),
-                id: r.id,
-                title: r.title,
-                date: r.date,
-                country: r.country,
-            })
-            .collect();
-
-        // MusicBrainz already sorts by score, but make the ordering explicit so
-        // the first entry is always the most relevant one.
-        suggestions.sort_by(|a, b| b.score.cmp(&a.score));
-        Ok(suggestions)
+        let resp: ReleaseSearchResponse = self.search_json(&url).await?;
+        let items = collapse_versions(resp.releases, &self.search);
+        self.cache_put(key, &items);
+        Ok(items)
     }
 
     /// Search for artists by name (used for artist autocomplete).
     pub async fn search_artists(
         &self,
         query: &str,
-        limit: u32,
     ) -> Result<Vec<ArtistSuggestion>, Box<dyn std::error::Error>> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Same prefix wildcard as albums: `Radiohe` has to match `Radiohead*`
+        // while the user is still typing.
+        let lucene = field_query("artist", query).unwrap_or_default();
         let url = format!(
             "{}artist?query={}&limit={}&fmt=json",
             MUSICBRAINZ_BASE,
-            urlencoding::encode(query.trim()),
-            limit
+            urlencoding::encode(&lucene),
+            self.search.max_results
         );
 
-        let resp: ArtistSearchResponse = self.get_json(&url).await?;
+        let resp: ArtistSearchResponse = self.search_json(&url).await?;
 
         Ok(resp
             .artists
@@ -214,6 +240,70 @@ impl MusicBrainz {
                 sort_name: a.sort_name,
             })
             .collect())
+    }
+
+    /// Interactive lookup: smaller attempt budget plus a hard deadline, so a
+    /// dead network can never leave the dropdown waiting indefinitely.
+    async fn search_json<T: DeserializeOwned>(
+        &self,
+        url: &str,
+    ) -> Result<T, Box<dyn std::error::Error>> {
+        let deadline = Duration::from_secs(self.search.deadline_secs);
+        match tokio::time::timeout(deadline, self.get_json_attempts(url, self.search.attempts))
+            .await
+        {
+            Ok(result) => result,
+            Err(_) => Err(boxed_error(format!(
+                "MusicBrainz did not answer within {}s",
+                self.search.deadline_secs
+            ))),
+        }
+    }
+
+    /// Settings the frontend mirrors (debounce, minimum query length).
+    pub fn ui_settings(&self) -> UiSettings {
+        self.search.ui()
+    }
+
+    fn cache_get(&self, key: &str) -> Option<Vec<ReleaseSuggestion>> {
+        let ttl = self.search.cache_ttl();
+        if ttl.is_zero() {
+            return None;
+        }
+        let mut cache = self.cache.lock().ok()?;
+        match cache.get(key) {
+            Some(entry) if entry.stored.elapsed() < ttl => Some(entry.items.clone()),
+            Some(_) => {
+                cache.remove(key);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn cache_put(&self, key: String, items: &[ReleaseSuggestion]) {
+        if self.search.cache_ttl().is_zero() {
+            return;
+        }
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        if cache.len() >= CACHE_CAPACITY {
+            let oldest = cache
+                .iter()
+                .min_by_key(|(_, entry)| entry.stored)
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(
+            key,
+            CacheEntry {
+                stored: Instant::now(),
+                items: items.to_vec(),
+            },
+        );
     }
 
     /// Fetch full release details including tracklist by MBID.
@@ -235,7 +325,7 @@ impl MusicBrainz {
 
 impl Default for MusicBrainz {
     fn default() -> Self {
-        Self::new().expect("failed to create MusicBrainz client")
+        Self::new(Settings::load_or_default()).expect("failed to create MusicBrainz client")
     }
 }
 
@@ -245,12 +335,134 @@ impl Default for MusicBrainz {
 /// trailing wildcard (`Pyramid Son` → `Son*`). Lucene rejects wildcards inside
 /// quoted phrases, so each word becomes its own term, AND-ed together, and the
 /// whole field is wrapped in parentheses.
-pub fn build_release_query(artist: &str, album: &str) -> String {
-    [("artist", artist), ("release", album)]
+///
+/// The configured type/status filters are appended so MusicBrainz only returns
+/// releases the user can actually download: by default official albums only.
+pub fn build_release_query(artist: &str, album: &str, search: &SearchSettings) -> String {
+    let mut parts: Vec<String> = [("artist", artist), ("release", album)]
         .into_iter()
         .filter_map(|(field, value)| field_query(field, value))
+        .collect();
+
+    if let Some(filter) = list_term("primarytype", &search.primary_types) {
+        parts.push(filter);
+    }
+    if let Some(filter) = list_term("status", &search.statuses) {
+        parts.push(filter);
+    }
+
+    parts.join(" AND ")
+}
+
+/// `["album"]` → `primarytype:(album)`; `["album", "ep"]` → `primarytype:(album OR ep)`.
+fn list_term(field: &str, values: &[String]) -> Option<String> {
+    if values.is_empty() {
+        return None;
+    }
+    let terms: Vec<String> = values.iter().map(|value| escape_lucene(value)).collect();
+    Some(format!("{field}:({})", terms.join(" OR ")))
+}
+
+/// Collapse every pressing of the same album into a single suggestion.
+///
+/// MusicBrainz treats each country/format/pressing as its own release, which is
+/// why the dropdown used to show the same album a dozen times. The release
+/// group identifies the album, so we keep the best version per group.
+fn collapse_versions(
+    items: Vec<ReleaseSearchItem>,
+    search: &SearchSettings,
+) -> Vec<ReleaseSuggestion> {
+    let mut best: HashMap<String, ReleaseSearchItem> = HashMap::new();
+
+    for item in items {
+        if item.score.unwrap_or(0) < search.min_score {
+            continue;
+        }
+        let key = item
+            .release_group
+            .as_ref()
+            .map(|group| group.id.clone())
+            .unwrap_or_else(|| format!("release:{}", item.id));
+
+        let replace = match best.get(&key) {
+            Some(current) => version_rank(&item, search) < version_rank(current, search),
+            None => true,
+        };
+        if replace {
+            best.insert(key, item);
+        }
+    }
+
+    let mut ranked: Vec<(usize, String, ReleaseSuggestion)> = best
+        .into_values()
+        .map(|item| {
+            let rank = country_rank(&item, search);
+            let date = item.date.clone().unwrap_or_default();
+            (
+                rank,
+                date,
+                ReleaseSuggestion {
+                    score: item.score.unwrap_or(0),
+                    artist: join_credits(&item.artist_credit),
+                    id: item.id,
+                    title: item.title,
+                    date: item.date,
+                    country: item.country,
+                    track_count: item.track_count,
+                },
+            )
+        })
+        .collect();
+
+    ranked.sort_by(|a, b| {
+        b.2.score
+            .cmp(&a.2.score)
+            .then_with(|| a.0.cmp(&b.0))
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.title.cmp(&b.2.title))
+    });
+
+    ranked
+        .into_iter()
+        .take(search.max_results)
+        .map(|(_, _, suggestion)| suggestion)
+        .collect()
+}
+
+/// Ordering key for choosing between pressings of one album: preferred country
+/// first, then the earliest release, then the smallest tracklist (the standard
+/// edition rather than a deluxe reissue).
+fn version_rank(item: &ReleaseSearchItem, search: &SearchSettings) -> (usize, String, u32) {
+    (
+        country_rank(item, search),
+        item.date.clone().unwrap_or_else(|| "9999".to_string()),
+        item.track_count.unwrap_or(u32::MAX),
+    )
+}
+
+fn country_rank(item: &ReleaseSearchItem, search: &SearchSettings) -> usize {
+    item.country
+        .as_deref()
+        .and_then(|country| {
+            search
+                .preferred_countries
+                .iter()
+                .position(|preferred| preferred.eq_ignore_ascii_case(country))
+        })
+        .unwrap_or(usize::MAX)
+}
+
+/// Cache key: whitespace- and case-insensitive so retyping the same query hits.
+fn cache_key(artist: &str, album: &str) -> String {
+    format!("{}|{}", normalize(artist), normalize(album))
+}
+
+fn normalize(value: &str) -> String {
+    value
+        .split_whitespace()
         .collect::<Vec<_>>()
-        .join(" AND ")
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Turn `field = "Pyramid Son"` into `release:(Pyramid AND Son*)`.
@@ -325,6 +537,16 @@ struct ReleaseSearchItem {
     artist_credit: Vec<ArtistCredit>,
     date: Option<String>,
     country: Option<String>,
+    #[serde(default, rename = "release-group")]
+    release_group: Option<ReleaseGroupRef>,
+    #[serde(default, rename = "track-count")]
+    track_count: Option<u32>,
+}
+
+/// The part of `release-group` that identifies the album behind a release.
+#[derive(Deserialize)]
+struct ReleaseGroupRef {
+    id: String,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -459,6 +681,8 @@ pub struct ReleaseSuggestion {
     pub date: Option<String>,
     pub country: Option<String>,
     pub score: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -523,48 +747,76 @@ impl From<ReleaseDetail> for ReleaseMetadata {
 mod tests {
     use super::*;
 
+    fn search_settings() -> SearchSettings {
+        crate::config::Settings::embedded()
+            .expect("embedded config parses")
+            .search
+    }
+
+    fn q(artist: &str, album: &str) -> String {
+        build_release_query(artist, album, &search_settings())
+    }
+
     #[test]
     fn query_wildcards_only_the_last_word() {
-        let q = build_release_query("Radiohead", "Pyramid Son");
-        assert_eq!(q, r#"artist:(Radiohead*) AND release:(Pyramid AND Son*)"#);
+        assert_eq!(
+            q("Radiohead", "Pyramid Son"),
+            r#"artist:(Radiohead*) AND release:(Pyramid AND Son*) AND primarytype:(album) AND status:(official)"#
+        );
     }
 
     #[test]
     fn query_keeps_single_char_words_unwildcarded() {
-        assert_eq!(build_release_query("", "Kid A"), r#"release:(Kid AND A)"#);
+        assert_eq!(
+            q("", "Kid A"),
+            r#"release:(Kid AND A) AND primarytype:(album) AND status:(official)"#
+        );
     }
 
     #[test]
     fn query_escapes_metacharacters() {
-        let q = build_release_query(r#"The "Band""#, "Album");
-        assert_eq!(q, r#"artist:(The AND \"Band\"*) AND release:(Album*)"#);
+        assert_eq!(
+            q(r#"The "Band""#, "Album"),
+            r#"artist:(The AND \"Band\"*) AND release:(Album*) AND primarytype:(album) AND status:(official)"#
+        );
     }
 
     #[test]
     fn query_escapes_backslashes() {
-        let q = build_release_query(r"AC\DC", "Back in Black");
         assert_eq!(
-            q,
-            r#"artist:(AC\\DC*) AND release:(Back AND in AND Black*)"#
+            q(r"AC\DC", "Back in Black"),
+            r#"artist:(AC\\DC*) AND release:(Back AND in AND Black*) AND primarytype:(album) AND status:(official)"#
         );
     }
 
     #[test]
-    fn query_omits_empty_parts() {
-        assert_eq!(build_release_query("", "Kid A"), r#"release:(Kid AND A)"#);
+    fn query_drops_empty_parts_but_keeps_filters() {
         assert_eq!(
-            build_release_query("Portishead", ""),
-            r#"artist:(Portishead*)"#
+            q("Portishead", ""),
+            r#"artist:(Portishead*) AND primarytype:(album) AND status:(official)"#
         );
-        assert_eq!(build_release_query("  ", "  "), "");
+        assert_eq!(
+            q("  ", "  "),
+            r#"primarytype:(album) AND status:(official)"#
+        );
     }
 
     #[test]
     fn query_trims_whitespace() {
         assert_eq!(
-            build_release_query("  Bjork  ", " Homogenic "),
-            r#"artist:(Bjork*) AND release:(Homogenic*)"#
+            q("  Bjork  ", " Homogenic "),
+            r#"artist:(Bjork*) AND release:(Homogenic*) AND primarytype:(album) AND status:(official)"#
         );
+    }
+
+    #[test]
+    fn query_joins_multiple_types_and_statuses() {
+        let mut settings = search_settings();
+        settings.primary_types = vec!["album".into(), "ep".into()];
+        settings.statuses = vec!["official".into(), "promotion".into()];
+        let query = build_release_query("X", "Y", &settings);
+        assert!(query.contains("primarytype:(album OR ep)"), "{query}");
+        assert!(query.contains("status:(official OR promotion)"), "{query}");
     }
 
     #[test]
@@ -669,30 +921,107 @@ mod tests {
     }
 
     #[test]
-    fn sorts_search_results_by_score() {
+    fn artist_query_uses_prefix_wildcard() {
+        assert_eq!(
+            field_query("artist", "Radio he").unwrap(),
+            "artist:(Radio AND he*)"
+        );
+    }
+
+    #[test]
+    fn collapse_versions_keeps_one_release_per_album() {
         let json = r#"{
           "releases": [
-            { "id": "low", "title": "B", "score": 40, "artist-credit": [{ "name": "X" }] },
-            { "id": "high", "title": "A", "score": 100, "artist-credit": [{ "name": "X" }] },
-            { "id": "mid", "title": "C", "score": 70, "artist-credit": [{ "name": "X" }] }
+            { "id": "jp-1997", "title": "OK Computer", "score": 100, "country": "JP",
+              "date": "1997-05-21", "track-count": 12,
+              "artist-credit": [{ "name": "Radiohead" }], "release-group": { "id": "rg-ok" } },
+            { "id": "us-1997", "title": "OK Computer", "score": 100, "country": "US",
+              "date": "1997-07-01", "track-count": 12,
+              "artist-credit": [{ "name": "Radiohead" }], "release-group": { "id": "rg-ok" } },
+            { "id": "gb-deluxe", "title": "OK Computer", "score": 100, "country": "GB",
+              "date": "2017-06-23", "track-count": 23,
+              "artist-credit": [{ "name": "Radiohead" }], "release-group": { "id": "rg-ok" } },
+            { "id": "kid-a", "title": "Kid A", "score": 90, "country": "US",
+              "date": "2000-10-02", "track-count": 10,
+              "artist-credit": [{ "name": "Radiohead" }], "release-group": { "id": "rg-kid" } },
+            { "id": "weak", "title": "OK Computah", "score": 30, "country": "US",
+              "artist-credit": [{ "name": "Someone" }], "release-group": { "id": "rg-weak" } }
           ]
         }"#;
         let resp: ReleaseSearchResponse = serde_json::from_str(json).unwrap();
-        let mut items: Vec<ReleaseSuggestion> = resp
-            .releases
-            .into_iter()
-            .map(|r| ReleaseSuggestion {
-                score: r.score.unwrap_or(0),
-                artist: join_credits(&r.artist_credit),
-                id: r.id,
-                title: r.title,
-                date: r.date,
-                country: r.country,
-            })
-            .collect();
-        items.sort_by(|a, b| b.score.cmp(&a.score));
-        assert_eq!(items[0].id, "high");
-        assert_eq!(items[2].id, "low");
+        let items = collapse_versions(resp.releases, &search_settings());
+
+        assert_eq!(items.len(), 2, "one entry per release group");
+        // US is the first preferred country, so it beats the earlier JP pressing.
+        assert_eq!(items[0].id, "us-1997");
+        assert_eq!(items[0].country.as_deref(), Some("US"));
+        assert_eq!(items[0].track_count, Some(12));
+        assert_eq!(items[1].id, "kid-a");
+        // Results below min_score are dropped entirely.
+        assert!(items.iter().all(|item| item.id != "weak"));
+    }
+
+    #[test]
+    fn collapse_versions_falls_back_to_earliest_when_no_country_matches() {
+        let json = r#"{
+          "releases": [
+            { "id": "later", "title": "X", "score": 100, "country": "DE",
+              "date": "2010-01-01", "artist-credit": [{ "name": "A" }],
+              "release-group": { "id": "rg" } },
+            { "id": "earlier", "title": "X", "score": 100, "country": "FR",
+              "date": "1999-01-01", "artist-credit": [{ "name": "A" }],
+              "release-group": { "id": "rg" } }
+          ]
+        }"#;
+        let resp: ReleaseSearchResponse = serde_json::from_str(json).unwrap();
+        let items = collapse_versions(resp.releases, &search_settings());
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "earlier");
+    }
+
+    #[test]
+    fn collapse_versions_keeps_unrelated_releases_without_release_groups() {
+        let json = r#"{
+          "releases": [
+            { "id": "a", "title": "A", "score": 100, "artist-credit": [{ "name": "X" }] },
+            { "id": "b", "title": "B", "score": 100, "artist-credit": [{ "name": "Y" }] }
+          ]
+        }"#;
+        let resp: ReleaseSearchResponse = serde_json::from_str(json).unwrap();
+        let items = collapse_versions(resp.releases, &search_settings());
+        assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn collapse_versions_respects_max_results() {
+        let mut releases = String::from(r#"{ "releases": ["#);
+        for index in 0..12 {
+            if index > 0 {
+                releases.push(',');
+            }
+            releases.push_str(&format!(
+                r#"{{ "id": "id-{index}", "title": "Album {index}", "score": 100,
+                     "release-group": {{ "id": "rg-{index}" }} }}"#
+            ));
+        }
+        releases.push_str("] }");
+
+        let resp: ReleaseSearchResponse = serde_json::from_str(&releases).unwrap();
+        let settings = search_settings();
+        let items = collapse_versions(resp.releases, &settings);
+        assert_eq!(items.len(), settings.max_results);
+    }
+
+    #[test]
+    fn cache_key_ignores_case_and_spacing() {
+        assert_eq!(
+            cache_key("  RadioHead ", "OK   Computer"),
+            cache_key("radiohead", "ok computer")
+        );
+        assert_ne!(
+            cache_key("Radiohead", "OK Computer"),
+            cache_key("Radiohead", "Kid A")
+        );
     }
 
     /// Live probe against the real MusicBrainz API. Run with:
@@ -723,7 +1052,7 @@ mod tests {
             panic!("MusicBrainz stayed unavailable");
         };
 
-        let query = build_release_query("Radiohead", "OK Computer");
+        let query = build_release_query("Radiohead", "OK Computer", &search_settings());
         let url = format!(
             "{}release?query={}&limit=3&fmt=json",
             MUSICBRAINZ_BASE,
@@ -774,7 +1103,7 @@ mod tests {
             panic!("MusicBrainz stayed unavailable");
         };
 
-        let query = build_release_query("Radiohead", "OK Computer");
+        let query = build_release_query("Radiohead", "OK Computer", &search_settings());
         let search_url = format!(
             "{}release?query={}&limit=1&fmt=json",
             MUSICBRAINZ_BASE,

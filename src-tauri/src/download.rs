@@ -255,7 +255,7 @@ pub async fn download(
     emit(&app, "lookup", 0, 0, "Searching MusicBrainz…");
 
     let suggestions = mb
-        .search_releases(&artist, &album, 10)
+        .search_releases(&artist, &album)
         .await
         .map_err(|e| format!("MusicBrainz search failed: {e}"))?;
 

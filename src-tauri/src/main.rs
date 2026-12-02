@@ -6,8 +6,11 @@ use std::sync::Mutex;
 use tauri::command;
 use tauri::{AppHandle, State};
 
+mod config;
 mod download;
 mod musicbrainz;
+
+use config::UiSettings;
 
 use download::{DownloadSummary, ToolStatus};
 use musicbrainz::{ArtistSuggestion, MusicBrainz, ReleaseMetadata, ReleaseSuggestion};
@@ -28,10 +31,9 @@ async fn search_albums(
     state: State<'_, MbState>,
     artist: String,
     album: String,
-    limit: Option<u32>,
 ) -> Result<Vec<ReleaseSuggestion>, String> {
     let mb = client(&state)?;
-    mb.search_releases(&artist, &album, limit.unwrap_or(10))
+    mb.search_releases(&artist, &album)
         .await
         .map_err(|e| format!("MusicBrainz search failed: {e}"))
 }
@@ -41,12 +43,17 @@ async fn search_albums(
 async fn search_artists(
     state: State<'_, MbState>,
     query: String,
-    limit: Option<u32>,
 ) -> Result<Vec<ArtistSuggestion>, String> {
     let mb = client(&state)?;
-    mb.search_artists(&query, limit.unwrap_or(10))
+    mb.search_artists(&query)
         .await
         .map_err(|e| format!("MusicBrainz search failed: {e}"))
+}
+
+/// Debounce/length limits the frontend should use, from `config.toml`.
+#[command]
+fn search_config(state: State<'_, MbState>) -> Result<UiSettings, String> {
+    Ok(client(&state)?.ui_settings())
 }
 
 /// Fetch full release metadata (tracklist, etc.) by MusicBrainz MBID.
@@ -150,6 +157,7 @@ fn main() {
             download_album,
             search_albums,
             search_artists,
+            search_config,
             get_release_metadata,
             minimize_window,
             toggle_maximize_window,
