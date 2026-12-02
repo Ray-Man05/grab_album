@@ -1,0 +1,59 @@
+# Download Album — tunable defaults.
+#
+# This file is compiled into the app. To change values without rebuilding,
+# copy it to %APPDATA%\download-album\config.toml and edit the copy; keys
+# missing from the copy fall back to the values below.
+
+[search]
+
+# Releases requested from MusicBrainz per query. A single larger request is
+# cheaper than several small ones, and gives the dedupe step more pressings to
+# choose the best one from.
+fetch_limit = 40
+
+# Suggestions shown in the dropdown.
+max_results = 8
+
+# Drop low-confidence hits (MusicBrainz scores every result 0-100).
+min_score = 60
+
+# Only these release types are offered. "album" keeps singles, EPs and
+# compilations out of the way of the main record.
+primary_types = ["album"]
+
+# Only releases with one of these statuses. "official" skips bootlegs,
+# promos and cancelled releases.
+statuses = ["official"]
+
+# When one album exists as many pressings, they are collapsed into one entry.
+# The pressing from the first country in this list wins; if none match, the
+# earliest release date is used.
+preferred_countries = ["US", "GB", "XW", "XE"]
+
+# Milliseconds of typing pause before a lookup starts.
+debounce_ms = 180
+
+# Characters that must be typed before a lookup starts.
+min_chars = 2
+
+# How long a search response is reused before asking MusicBrainz again.
+cache_ttl_secs = 600
+
+# Attempts made for an autocomplete lookup. Typing is interactive, so a search
+# gives up sooner than a download and lets the user retype instead of hanging.
+attempts = 3
+
+# Hard ceiling for one autocomplete lookup, including retries and throttling.
+# A dropdown that answers after 20 seconds is worse than one that stays empty.
+deadline_secs = 8
+
+[network]
+
+# MusicBrainz asks for at most one request per second.
+min_interval_ms = 1100
+
+# Per-request timeout.
+timeout_secs = 20
+
+# Attempts before giving up on a busy or unreachable MusicBrainz.
+max_attempts = 4

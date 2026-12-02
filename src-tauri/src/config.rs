@@ -1,0 +1,267 @@
+//! Runtime settings.
+//!
+//! `config.toml` next to this crate is compiled into the binary and forms the
+//! baseline. A user copy at `<config dir>/download-album/config.toml` is merged
+//! over it key by key, so an override only has to mention what it changes.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+const EMBEDDED: &str = include_str!("../config.toml");
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Settings {
+    pub search: SearchSettings,
+    pub network: NetworkSettings,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SearchSettings {
+    /// Releases requested per query, before collapsing versions.
+    pub fetch_limit: usize,
+    /// Suggestions handed to the dropdown.
+    pub max_results: usize,
+    /// Minimum MusicBrainz relevance score (0-100).
+    pub min_score: i32,
+    /// Release types to accept, e.g. ["album"].
+    pub primary_types: Vec<String>,
+    /// Release statuses to accept, e.g. ["official"].
+    pub statuses: Vec<String>,
+    /// Country codes that win when one album has several pressings.
+    pub preferred_countries: Vec<String>,
+    pub debounce_ms: u64,
+    pub min_chars: usize,
+    pub cache_ttl_secs: u64,
+    /// Attempts for an interactive search (downloads use `network.max_attempts`).
+    pub attempts: usize,
+    /// Ceiling for one interactive search, retries included.
+    pub deadline_secs: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NetworkSettings {
+    pub min_interval_ms: u64,
+    pub timeout_secs: u64,
+    pub max_attempts: usize,
+}
+
+/// The subset of `[search]` the frontend needs.
+#[derive(Debug, Clone, Serialize)]
+pub struct UiSettings {
+    pub debounce_ms: u64,
+    pub min_chars: usize,
+    pub max_results: usize,
+}
+
+impl Settings {
+    /// Embedded defaults merged with the optional user override.
+    pub fn load() -> Result<Self, String> {
+        let mut value: toml::Value =
+            toml::from_str(EMBEDDED).map_err(|e| format!("embedded config.toml: {e}"))?;
+
+        if let Some(path) = user_config_path() {
+            if path.is_file() {
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+                let over: toml::Value = toml::from_str(&text)
+                    .map_err(|e| format!("{} is not valid TOML: {e}", path.display()))?;
+                value = merge(value, over);
+            }
+        }
+
+        let settings: Settings = value
+            .try_into()
+            .map_err(|e| format!("invalid configuration: {e}"))?;
+        Ok(settings.sanitized())
+    }
+
+    /// Never let a broken file take the app down: fall back to the defaults.
+    pub fn load_or_default() -> Self {
+        Self::load().unwrap_or_else(|err| {
+            eprintln!("using embedded settings: {err}");
+            Self::embedded().expect("embedded config.toml must be valid")
+        })
+    }
+
+    /// Compiled-in defaults, without the user override.
+    pub fn embedded() -> Result<Self, String> {
+        toml::from_str(EMBEDDED).map_err(|e| format!("embedded config.toml: {e}"))
+    }
+
+    fn sanitized(mut self) -> Self {
+        let s = &mut self.search;
+        s.fetch_limit = s.fetch_limit.clamp(1, 100);
+        s.max_results = s.max_results.clamp(1, 25);
+        s.min_score = s.min_score.clamp(0, 100);
+        s.debounce_ms = s.debounce_ms.clamp(0, 2_000);
+        s.min_chars = s.min_chars.clamp(1, 10);
+        s.cache_ttl_secs = s.cache_ttl_secs.clamp(0, 86_400);
+        s.attempts = s.attempts.clamp(1, 10);
+        s.deadline_secs = s.deadline_secs.clamp(1, 30);
+        s.primary_types = clean_values(std::mem::take(&mut s.primary_types), Clean::Lower);
+        s.statuses = clean_values(std::mem::take(&mut s.statuses), Clean::Lower);
+        s.preferred_countries =
+            clean_values(std::mem::take(&mut s.preferred_countries), Clean::Upper);
+
+        let n = &mut self.network;
+        // MusicBrainz's limit is one request per second; never go below it.
+        n.min_interval_ms = n.min_interval_ms.max(1_000);
+        n.timeout_secs = n.timeout_secs.clamp(1, 120);
+        n.max_attempts = n.max_attempts.clamp(1, 10);
+        self
+    }
+}
+
+impl SearchSettings {
+    pub fn cache_ttl(&self) -> Duration {
+        Duration::from_secs(self.cache_ttl_secs)
+    }
+
+    pub fn ui(&self) -> UiSettings {
+        UiSettings {
+            debounce_ms: self.debounce_ms,
+            min_chars: self.min_chars,
+            max_results: self.max_results,
+        }
+    }
+}
+
+impl NetworkSettings {
+    pub fn min_interval(&self) -> Duration {
+        Duration::from_millis(self.min_interval_ms)
+    }
+
+    pub fn timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout_secs)
+    }
+}
+
+enum Clean {
+    Lower,
+    Upper,
+}
+
+/// Keep only safe tokens (letters, digits, `-`, `_`) so values can never inject
+/// Lucene syntax, and normalise casing for the field they feed.
+fn clean_values(values: Vec<String>, case: Clean) -> Vec<String> {
+    values
+        .into_iter()
+        .filter_map(|value| {
+            let trimmed = value.trim();
+            let safe = !trimmed.is_empty()
+                && trimmed
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            if !safe {
+                return None;
+            }
+            Some(match case {
+                Clean::Lower => trimmed.to_ascii_lowercase(),
+                Clean::Upper => trimmed.to_ascii_uppercase(),
+            })
+        })
+        .collect()
+}
+
+fn user_config_path() -> Option<std::path::PathBuf> {
+    dirs::config_dir().map(|dir| dir.join("download-album").join("config.toml"))
+}
+
+/// Recursively overlay `over` on `base`; tables merge, everything else replaces.
+fn merge(base: toml::Value, over: toml::Value) -> toml::Value {
+    match (base, over) {
+        (toml::Value::Table(mut base), toml::Value::Table(over)) => {
+            for (key, value) in over {
+                let merged = match base.remove(&key) {
+                    Some(existing) => merge(existing, value),
+                    None => value,
+                };
+                base.insert(key, merged);
+            }
+            toml::Value::Table(base)
+        }
+        (_, over) => over,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_config_parses_with_expected_values() {
+        let settings: Settings = toml::from_str(EMBEDDED).expect("embedded config parses");
+        assert_eq!(settings.search.primary_types, ["album"]);
+        assert_eq!(
+            settings.search.preferred_countries,
+            ["US", "GB", "XW", "XE"]
+        );
+        assert!(settings.search.max_results <= settings.search.fetch_limit);
+        assert!(settings.network.min_interval_ms >= 1_000);
+    }
+
+    #[test]
+    fn user_values_merge_key_by_key() {
+        let base: toml::Value = toml::from_str(EMBEDDED).unwrap();
+        let over: toml::Value = toml::from_str(
+            r#"
+            [search]
+            max_results = 3
+            "#,
+        )
+        .unwrap();
+
+        let merged: Settings = merge(base, over).try_into().unwrap();
+
+        assert_eq!(merged.search.max_results, 3);
+        // Untouched keys keep their embedded values.
+        assert_eq!(merged.search.fetch_limit, 40);
+        assert_eq!(merged.network.min_interval_ms, 1_100);
+    }
+
+    #[test]
+    fn merge_replaces_arrays_instead_of_appending() {
+        let base: toml::Value = toml::from_str(EMBEDDED).unwrap();
+        let over: toml::Value = toml::from_str(
+            r#"
+            [search]
+            preferred_countries = ["DE"]
+            "#,
+        )
+        .unwrap();
+
+        let merged: Settings = merge(base, over).try_into().unwrap();
+        assert_eq!(merged.search.preferred_countries, ["DE"]);
+    }
+
+    #[test]
+    fn sanitize_clamps_and_normalises() {
+        let mut settings: Settings = toml::from_str(EMBEDDED).unwrap();
+        settings.search.fetch_limit = 900;
+        settings.search.max_results = 500;
+        settings.search.min_chars = 0;
+        settings.search.attempts = 0;
+        settings.search.deadline_secs = 0;
+        settings.search.primary_types = vec![" Album ".into(), "sing le".into()];
+        settings.search.preferred_countries = vec!["us".into(), "gb".into()];
+        settings.network.min_interval_ms = 5;
+
+        let settings = settings.sanitized();
+
+        assert_eq!(settings.search.fetch_limit, 100);
+        assert_eq!(settings.search.max_results, 25);
+        assert_eq!(settings.search.min_chars, 1);
+        assert_eq!(settings.search.attempts, 1);
+        assert_eq!(settings.search.deadline_secs, 1);
+        assert_eq!(settings.search.primary_types, ["album"]);
+        assert_eq!(settings.search.preferred_countries, ["US", "GB"]);
+        assert_eq!(settings.network.min_interval_ms, 1_000);
+    }
+
+    #[test]
+    fn missing_section_is_an_error_for_load_but_not_for_overrides() {
+        let broken: Result<Settings, _> = toml::from_str("[search]\nmax_results = 4\n");
+        assert!(broken.is_err(), "a missing [network] table must be caught");
+    }
+}
