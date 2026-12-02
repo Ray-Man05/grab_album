@@ -133,7 +133,10 @@
   // -------------------------------------------------------------------------
   // Autocomplete
   // -------------------------------------------------------------------------
-  const SUGGEST_DEBOUNCE = 260;
+  // Pacing comes from config.toml through `search_config`; these are just the
+  // fallbacks until the bridge answers.
+  let suggestDebounce = 120;
+  let suggestMinChars = 2;
 
   /**
    * Place a fixed-position dropdown right under its input, flipping above it
@@ -248,6 +251,159 @@
     });
   }
 
+  // -------------------------------------------------------------------------
+  // Suggestion cache
+  // -------------------------------------------------------------------------
+  // Every answer the backend gives is remembered so that retyping a query,
+  // backspacing into one, or refocusing the field can be answered locally
+  // before a request goes out.
+  const CACHE_LIMIT = 40;
+  const albumCache = new Map(); // "<artist>\u0000<album>" -> { artist, album, items }
+  const artistCache = new Map(); // "<artist>" -> suggestions
+
+  function normalize(value) {
+    return String(value ?? "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+  }
+
+  function cacheKey(artist, album) {
+    return `${normalize(artist)}\u0000${normalize(album)}`;
+  }
+
+  function trimCache(map) {
+    while (map.size > CACHE_LIMIT) {
+      map.delete(map.keys().next().value);
+    }
+  }
+
+  function rememberAlbum(artist, album, items) {
+    const key = cacheKey(artist, album);
+    albumCache.delete(key);
+    albumCache.set(key, { artist, album, items });
+    trimCache(albumCache);
+  }
+
+  function rememberArtists(query, items) {
+    const key = normalize(query);
+    artistCache.delete(key);
+    artistCache.set(key, items);
+    trimCache(artistCache);
+  }
+
+  function wordsOf(value) {
+    return normalize(value)
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(Boolean);
+  }
+
+  /**
+   * Suggestions that can be derived from what is already cached for this
+   * artist: an exact query, or a longer/shorter one the user is editing. The
+   * cached titles are re-filtered against the current text so the list always
+   * matches what is typed.
+   */
+  function locallyKnownAlbums(artistHint, album) {
+    const artistKey = normalize(artistHint);
+    const query = normalize(album);
+    if (query.length < suggestMinChars) return null;
+    const tokens = query.split(" ").filter(Boolean);
+    if (!tokens.length) return null;
+
+    let best = null;
+    for (const entry of albumCache.values()) {
+      if (normalize(entry.artist) !== artistKey) continue;
+      const known = normalize(entry.album);
+      // Only reuse entries that are the query or share a prefix with it.
+      if (known !== query && !known.startsWith(query) && !query.startsWith(known)) {
+        continue;
+      }
+      if (!best || known.length > normalize(best.album).length) {
+        best = entry;
+      }
+    }
+    if (!best) return null;
+
+    return best.items.filter((release) =>
+      tokens.every((token) =>
+        wordsOf(release.title).some((word) => word.startsWith(token))
+      )
+    );
+  }
+
+  /**
+   * Best local answer for an artist query: names from any cached response that
+   * still match the current prefix.
+   */
+  function locallyKnownArtists(query) {
+    const normalized = normalize(query);
+    if (normalized.length < suggestMinChars) return null;
+    const tokens = normalized.split(" ").filter(Boolean);
+    if (!tokens.length) return null;
+
+    const seen = new Set();
+    const items = [];
+    for (const cached of artistCache.values()) {
+      for (const artist of cached) {
+        if (seen.has(artist.id)) continue;
+        if (
+          tokens.every((token) =>
+            wordsOf(artist.name).some((word) => word.startsWith(token))
+          )
+        ) {
+          seen.add(artist.id);
+          items.push(artist);
+        }
+      }
+    }
+    return items.length ? items : null;
+  }
+
+  function albumMeta(release) {
+    const year = release.date ? release.date.slice(0, 4) : "";
+    const tracks = release.track_count ? `${release.track_count} tracks` : "";
+    // A collapsed entry is one pressing; the artist + year + size is enough to
+    // tell albums apart without repeating everything MusicBrainz knows.
+    return [release.artist, year, tracks].filter(Boolean).join(" · ");
+  }
+
+  function renderAlbumSuggestions(releases) {
+    renderSuggestions(
+      albumList,
+      albumInput,
+      releases.map((release) => ({
+        label: release.title,
+        meta: albumMeta(release),
+        value: release,
+      })),
+      (release) => {
+        albumInput.value = release.title;
+        if (!artistInput.value.trim() && release.artist) {
+          artistInput.value = release.artist;
+        }
+        clearErrors();
+      }
+    );
+  }
+
+  function renderArtistSuggestions(artists) {
+    renderSuggestions(
+      artistList,
+      artistInput,
+      artists.map((artist) => ({
+        label: artist.name,
+        meta: artist.sort_name && artist.sort_name !== artist.name ? artist.sort_name : "",
+        value: artist,
+      })),
+      (artist) => {
+        artistInput.value = artist.name;
+        clearErrors();
+        albumInput.focus();
+      }
+    );
+  }
+
   let artistTimer = null;
   let albumTimer = null;
   let artistReq = 0;
@@ -256,27 +412,28 @@
   async function loadArtistSuggestions(query) {
     const token = ++artistReq;
     const trimmed = query.trim();
-    if (trimmed.length < 2) {
+    if (normalize(trimmed).length < suggestMinChars) {
       artistList.hidden = true;
       return;
     }
+
+    const cached = artistCache.get(normalize(trimmed));
+    if (cached) {
+      renderArtistSuggestions(cached);
+      return;
+    }
+
+    // Renders while the network request is still in flight.
+    const local = locallyKnownArtists(trimmed);
+    if (local) {
+      renderArtistSuggestions(local);
+    }
+
     try {
-      const artists = await invoke("search_artists", { query: trimmed, limit: 8 });
+      const artists = await invoke("search_artists", { query: trimmed });
       if (token !== artistReq) return;
-      renderSuggestions(
-        artistList,
-        artistInput,
-        artists.map((artist) => ({
-          label: artist.name,
-          meta: artist.sort_name && artist.sort_name !== artist.name ? artist.sort_name : "",
-          value: artist,
-        })),
-        (artist) => {
-          artistInput.value = artist.name;
-          clearErrors();
-          albumInput.focus();
-        }
-      );
+      rememberArtists(trimmed, artists);
+      renderArtistSuggestions(artists);
     } catch (err) {
       if (token === artistReq) log(`artist search failed: ${err}`);
     }
@@ -284,38 +441,47 @@
 
   async function loadAlbumSuggestions(artistHint, query) {
     const token = ++albumReq;
+    const artist = (artistHint || "").trim();
     const trimmed = query.trim();
-    if (trimmed.length < 2) {
+    if (normalize(trimmed).length < suggestMinChars) {
       albumList.hidden = true;
       return;
     }
+
+    // Exact hit: answer from memory, no request at all.
+    const exact = albumCache.get(cacheKey(artist, trimmed));
+    if (exact) {
+      renderAlbumSuggestions(exact.items);
+      return;
+    }
+
+    // Partial hit: show something immediately while the fresh query runs.
+    const local = locallyKnownAlbums(artist, trimmed);
+    if (local && local.length) {
+      renderAlbumSuggestions(local);
+    }
+
     try {
-      const releases = await invoke("search_albums", {
-        artist: (artistHint || "").trim(),
-        album: trimmed,
-        limit: 8,
-      });
+      const releases = await invoke("search_albums", { artist, album: trimmed });
       if (token !== albumReq) return;
-      renderSuggestions(
-        albumList,
-        albumInput,
-        releases.map((release) => ({
-          label: release.title,
-          meta: [release.artist, release.date, release.country]
-            .filter(Boolean)
-            .join(" · "),
-          value: release,
-        })),
-        (release) => {
-          albumInput.value = release.title;
-          if (!artistInput.value.trim() && release.artist) {
-            artistInput.value = release.artist;
-          }
-          clearErrors();
-        }
-      );
+      rememberAlbum(artist, trimmed, releases);
+      renderAlbumSuggestions(releases);
     } catch (err) {
       if (token === albumReq) log(`album search failed: ${err}`);
+    }
+  }
+
+  async function loadSearchConfig() {
+    try {
+      const config = await invoke("search_config");
+      if (config) {
+        const debounce = Number(config.debounce_ms);
+        if (Number.isFinite(debounce)) suggestDebounce = Math.max(0, debounce);
+        const minChars = Number(config.min_chars);
+        if (Number.isFinite(minChars)) suggestMinChars = Math.max(1, minChars);
+      }
+    } catch (err) {
+      log(`search settings unavailable, using defaults: ${err}`);
     }
   }
 
@@ -325,15 +491,34 @@
   artistInput.addEventListener("input", () => {
     clearErrors();
     clearTimeout(artistTimer);
-    artistTimer = setTimeout(() => loadArtistSuggestions(artistInput.value), SUGGEST_DEBOUNCE);
+    const query = artistInput.value;
+    const known = locallyKnownArtists(query);
+    if (known && known.length) {
+      renderArtistSuggestions(known);
+    } else {
+      artistList.hidden = true;
+    }
+    artistTimer = setTimeout(
+      () => loadArtistSuggestions(query),
+      suggestDebounce
+    );
   });
 
   albumInput.addEventListener("input", () => {
     clearErrors();
     clearTimeout(albumTimer);
+    const artist = artistInput.value;
+    const album = albumInput.value;
+    // Paint from cache on the keystroke itself, not after the debounce fires.
+    const known = locallyKnownAlbums(artist, album);
+    if (known && known.length) {
+      renderAlbumSuggestions(known);
+    } else {
+      albumList.hidden = true;
+    }
     albumTimer = setTimeout(
-      () => loadAlbumSuggestions(artistInput.value, albumInput.value),
-      SUGGEST_DEBOUNCE
+      () => loadAlbumSuggestions(artist, album),
+      suggestDebounce
     );
   });
 
@@ -525,6 +710,7 @@
       } else {
         log("Progress events unavailable; only the final result will be shown.");
       }
+      await loadSearchConfig();
       await checkEnvironment();
     } catch (err) {
       envDot.className = "dot warn";
