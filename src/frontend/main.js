@@ -19,6 +19,7 @@
   const statusPanel = document.getElementById("status-panel");
   const statusText = document.getElementById("status-text");
   const statusCount = document.getElementById("status-count");
+  const statusSpinner = document.getElementById("status-spinner");
   const progressBar = document.getElementById("progress-bar");
   const logEl = document.getElementById("log");
   const openFolderBtn = document.getElementById("open-folder");
@@ -704,6 +705,7 @@
     submitBtn.disabled = isBusy;
     submitBtn.classList.toggle("busy", isBusy);
     submitLabel.textContent = isBusy ? "Downloading…" : "Download";
+    statusSpinner.hidden = !isBusy;
   }
 
   async function onSubmit(event) {
