@@ -68,6 +68,12 @@
                   spellcheck="false"
                   aria-autocomplete="list"
                 />
+                <span
+                  class="spinner input-spinner"
+                  id="artist-spinner"
+                  hidden
+                  aria-hidden="true"
+                ></span>
                 <ul class="suggestions" id="artist-suggestions" role="listbox" hidden></ul>
               </div>
               <span class="error" id="artist-error"></span>
@@ -86,6 +92,12 @@
                   aria-autocomplete="list"
                   autofocus
                 />
+                <span
+                  class="spinner input-spinner"
+                  id="album-spinner"
+                  hidden
+                  aria-hidden="true"
+                ></span>
                 <ul class="suggestions" id="album-suggestions" role="listbox" hidden></ul>
               </div>
               <span class="error" id="album-error"></span>
@@ -109,7 +121,15 @@
 
         <section class="status" id="status-panel" hidden>
           <div class="status-head">
-            <span class="status-text" id="status-text">Starting…</span>
+            <span class="status-main">
+              <span
+                class="spinner status-spinner"
+                id="status-spinner"
+                hidden
+                aria-hidden="true"
+              ></span>
+              <span class="status-text" id="status-text">Starting…</span>
+            </span>
             <span class="status-count" id="status-count"></span>
           </div>
           <div class="progress">
