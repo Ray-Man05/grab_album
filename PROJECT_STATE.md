@@ -84,7 +84,10 @@ network throttling, and the output audio format.
 `[download] format` selects the codec/container: `opus` (default), `mp3`,
 `m4a`, `aac`, `alac`, `flac`, `vorbis`, or `wav`. Opus is the highest-quality
 choice because YouTube serves Opus natively, so the stream is copied without
-re-encoding; every other format is transcoded.
+re-encoding. When a source has no Opus stream, the transcode targets libopus
+at 512 kbps VBR instead of yt-dlp's 96 kbps default; other formats use their
+codec's best quality. The setting is read at the start of each download, so an
+edit applies to the next album without restarting the app.
 
 ## UI
 
@@ -96,6 +99,8 @@ re-encoding; every other format is transcoded.
   is stored in `localStorage`, so it survives relaunches.
 - Autocomplete dropdown with instant cached/prefix matches, plus an inline
   spinner and "Searching MusicBrainz…" row while a lookup is in flight.
+- The dropdown stays open while it is scrolled or navigated with the arrow
+  keys; it only closes when the page moves or focus leaves the field.
 - Failure feedback: "Couldn't reach MusicBrainz — try again".
 - Download state: spinner in the button and status panel, progress bar, live
   log, and an "Open folder" action when finished.
@@ -120,7 +125,10 @@ Working and verified end to end:
 
 - Album search, dedupe, caching, stale-request cancellation.
 - Split and unified lookup modes, with the choice persisted across launches.
-- Full download with correct tags, Opus output by default, and skip-on-rerun.
+- Full download with correct tags, Opus output by default, `N. Title` file
+  naming, and skip-on-rerun.
+- Format override verified end to end: Opus keeps the native stream; MP3 gets
+  ID3 tags plus an embedded cover.
 - Autocomplete and download progress feedback.
 - 38 unit tests pass; release build succeeds.
 
@@ -129,6 +137,7 @@ Not done yet:
 - Bundling `yt-dlp`/`ffmpeg` as sidecars (currently a system dependency).
 - Signed installer / release pipeline.
 - macOS support.
+- In-app settings UI for the output format (currently TOML only).
 - Lyrics fetching (discussed in `findings.md`, not implemented).
 - Remote/CI setup — the repo currently has no git remote.
 
@@ -136,6 +145,8 @@ Not done yet:
 
 - MusicBrainz intermittently returns `503`; retries and deadlines absorb it, but
   a cold lookup can take a few seconds.
+- Ogg/Opus files cannot carry an embedded cover because ffmpeg has no Ogg
+  picture writer; they rely on the `cover.jpg` saved in the album folder.
 - `yt-dlp` is GPL-licensed; review obligations before redistributing it.
 - Windows requires the WebView2 runtime (normally present on modern systems).
 
