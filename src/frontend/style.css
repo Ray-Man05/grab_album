@@ -242,6 +242,134 @@ h1 {
   gap: 14px;
 }
 
+/* Tiny collapsible settings block at the bottom of the card. */
+.settings {
+  font-size: 11.5px;
+  color: var(--overlay-0);
+}
+
+.settings summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  padding: 2px 0;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.12s ease;
+}
+
+.settings summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings summary:hover {
+  color: var(--subtext-0);
+}
+
+.settings-chevron {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.15s ease;
+}
+
+.settings[open] .settings-chevron {
+  transform: rotate(90deg);
+}
+
+.settings-body {
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--crust);
+  border: 1px solid var(--surface-0);
+  border-radius: 10px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.toggle-title {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text);
+}
+
+.toggle-hint {
+  font-size: 11px;
+  color: var(--overlay-0);
+}
+
+.toggle-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.toggle-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 20px;
+  background: var(--surface-0);
+  border: 1px solid var(--surface-1);
+  border-radius: 999px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.toggle-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  background: var(--overlay-0);
+  border-radius: 50%;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.toggle-input:checked + .toggle-switch {
+  background: var(--sky-soft);
+  border-color: rgba(137, 180, 250, 0.5);
+}
+
+.toggle-input:checked + .toggle-switch::after {
+  transform: translateX(14px);
+  background: var(--sky);
+}
+
+.toggle-input:focus-visible + .toggle-switch {
+  outline: 2px solid var(--sky);
+  outline-offset: 2px;
+}
+
+.toggle-input:disabled + .toggle-switch {
+  opacity: 0.5;
+}
+
 .field {
   display: flex;
   flex-direction: column;

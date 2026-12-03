@@ -55,7 +55,7 @@
         </section>
 
         <form id="album-form" class="card" novalidate>
-          <div class="fields">
+          <div class="fields" id="split-fields">
             <div class="field">
               <label for="artist">Artist<span class="label-hint">optional</span></label>
               <div class="input-wrap">
@@ -104,6 +104,29 @@
             </div>
           </div>
 
+          <div class="field" id="query-field" hidden>
+            <label for="query">Artist &amp; album</label>
+            <div class="input-wrap">
+              <input
+                id="query"
+                name="query"
+                type="text"
+                placeholder="Radiohead — OK Computer"
+                autocomplete="off"
+                spellcheck="false"
+                aria-autocomplete="list"
+              />
+              <span
+                class="spinner input-spinner"
+                id="query-spinner"
+                hidden
+                aria-hidden="true"
+              ></span>
+              <ul class="suggestions" id="query-suggestions" role="listbox" hidden></ul>
+            </div>
+            <span class="error" id="query-error"></span>
+          </div>
+
           <button class="btn-primary" id="submit-btn" type="submit">
             <svg class="btn-icon" viewBox="0 0 16 16" aria-hidden="true">
               <path
@@ -117,6 +140,25 @@
             </svg>
             <span class="btn-label">Download</span>
           </button>
+
+          <details class="settings" id="settings">
+            <summary>
+              <svg class="settings-chevron" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M4.2 2.5 7.7 6l-3.5 3.5" />
+              </svg>
+              <span>Settings</span>
+            </summary>
+            <div class="settings-body">
+              <label class="toggle-row" for="unified-toggle">
+                <span class="toggle-copy">
+                  <span class="toggle-title">Single search field</span>
+                  <span class="toggle-hint">Look up artist and album together</span>
+                </span>
+                <input class="toggle-input" id="unified-toggle" type="checkbox" />
+                <span class="toggle-switch" aria-hidden="true"></span>
+              </label>
+            </div>
+          </details>
         </form>
 
         <section class="status" id="status-panel" hidden>

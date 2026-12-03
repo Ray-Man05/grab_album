@@ -10,12 +10,18 @@
   const form = document.getElementById("album-form");
   const artistInput = document.getElementById("artist");
   const albumInput = document.getElementById("album");
+  const queryInput = document.getElementById("query");
   const artistSpinner = document.getElementById("artist-spinner");
   const albumSpinner = document.getElementById("album-spinner");
+  const querySpinner = document.getElementById("query-spinner");
+  const splitFields = document.getElementById("split-fields");
+  const queryField = document.getElementById("query-field");
+  const unifiedToggle = document.getElementById("unified-toggle");
   const submitBtn = document.getElementById("submit-btn");
   const submitLabel = submitBtn.querySelector(".btn-label");
   const artistError = document.getElementById("artist-error");
   const albumError = document.getElementById("album-error");
+  const queryError = document.getElementById("query-error");
   const statusPanel = document.getElementById("status-panel");
   const statusText = document.getElementById("status-text");
   const statusCount = document.getElementById("status-count");
@@ -122,8 +128,10 @@
   function clearErrors() {
     artistError.textContent = "";
     albumError.textContent = "";
+    queryError.textContent = "";
     artistInput.classList.remove("error-input");
     albumInput.classList.remove("error-input");
+    queryInput.classList.remove("error-input");
   }
 
   function fieldError(input, errorEl, message) {
@@ -140,6 +148,7 @@
   // fallbacks until the bridge answers.
   let suggestDebounce = 120;
   let suggestMinChars = 2;
+  let suggestMaxResults = 8;
 
   /**
    * Place a fixed-position dropdown right under its input, flipping above it
@@ -313,6 +322,9 @@
   const CACHE_LIMIT = 40;
   const albumCache = new Map(); // "<artist>\u0000<album>" -> { artist, album, items }
   const artistCache = new Map(); // "<artist>" -> suggestions
+  const queryCache = new Map(); // "<free text>" -> suggestions
+  let selectedRelease = null;
+  let selectedLabel = "";
 
   function normalize(value) {
     return String(value ?? "")
@@ -343,6 +355,13 @@
     artistCache.delete(key);
     artistCache.set(key, items);
     trimCache(artistCache);
+  }
+
+  function rememberQuery(query, items) {
+    const key = normalize(query);
+    queryCache.delete(key);
+    queryCache.set(key, items);
+    trimCache(queryCache);
   }
 
   function wordsOf(value) {
@@ -413,6 +432,31 @@
     return items.length ? items : null;
   }
 
+  /**
+   * Best local answer for the unified field: reuse any cached album whose
+   * artist or title matches every typed word.
+   */
+  function locallyKnownQuery(query) {
+    const normalized = normalize(query);
+    if (normalized.length < suggestMinChars) return null;
+    const tokens = normalized.split(" ").filter(Boolean);
+    if (!tokens.length) return null;
+
+    const seen = new Set();
+    const items = [];
+    for (const cached of queryCache.values()) {
+      for (const release of cached) {
+        if (seen.has(release.id)) continue;
+        const words = wordsOf(`${release.artist} ${release.title}`);
+        if (tokens.every((token) => words.some((word) => word.startsWith(token)))) {
+          seen.add(release.id);
+          items.push(release);
+        }
+      }
+    }
+    return items.length ? items.slice(0, suggestMaxResults) : null;
+  }
+
   function albumMeta(release) {
     const year = release.date ? release.date.slice(0, 4) : "";
     const tracks = release.track_count ? `${release.track_count} tracks` : "";
@@ -440,6 +484,28 @@
     );
   }
 
+  function formatRelease(release) {
+    return `${release.artist} — ${release.title}`;
+  }
+
+  function renderQuerySuggestions(releases) {
+    renderSuggestions(
+      queryList,
+      queryInput,
+      releases.map((release) => ({
+        label: release.title,
+        meta: albumMeta(release),
+        value: release,
+      })),
+      (release) => {
+        queryInput.value = formatRelease(release);
+        selectedRelease = release;
+        selectedLabel = queryInput.value;
+        clearErrors();
+      }
+    );
+  }
+
   function renderArtistSuggestions(artists) {
     renderSuggestions(
       artistList,
@@ -459,8 +525,10 @@
 
   let artistTimer = null;
   let albumTimer = null;
+  let queryTimer = null;
   let artistReq = 0;
   let albumReq = 0;
+  let queryReq = 0;
 
   async function loadArtistSuggestions(query, token) {
     const trimmed = query.trim();
@@ -555,6 +623,50 @@
     }
   }
 
+  async function loadQuerySuggestions(query, token) {
+    const trimmed = query.trim();
+    if (normalize(trimmed).length < suggestMinChars) {
+      queryList.hidden = true;
+      setInputBusy(queryInput, querySpinner, false);
+      return;
+    }
+
+    const cached = queryCache.get(normalize(trimmed));
+    if (cached) {
+      setInputBusy(queryInput, querySpinner, false);
+      renderQuerySuggestions(cached);
+      return;
+    }
+
+    const local = locallyKnownQuery(trimmed);
+    if (local && local.length) {
+      renderQuerySuggestions(local);
+    } else {
+      renderLoading(queryList, queryInput, "Searching MusicBrainz…");
+    }
+    setInputBusy(queryInput, querySpinner, true);
+
+    try {
+      const releases = await invoke("search_albums_combined", { query: trimmed });
+      if (token !== queryReq) return;
+      rememberQuery(trimmed, releases);
+      renderQuerySuggestions(releases);
+    } catch (err) {
+      if (token === queryReq) {
+        log(`combined search failed: ${err}`);
+        if (!queryList._items.length) {
+          renderNotice(
+            queryList,
+            queryInput,
+            "Couldn't reach MusicBrainz — try again"
+          );
+        }
+      }
+    } finally {
+      if (token === queryReq) setInputBusy(queryInput, querySpinner, false);
+    }
+  }
+
   async function loadSearchConfig() {
     try {
       const config = await invoke("search_config");
@@ -563,6 +675,8 @@
         if (Number.isFinite(debounce)) suggestDebounce = Math.max(0, debounce);
         const minChars = Number(config.min_chars);
         if (Number.isFinite(minChars)) suggestMinChars = Math.max(1, minChars);
+        const maxResults = Number(config.max_results);
+        if (Number.isFinite(maxResults)) suggestMaxResults = Math.max(1, maxResults);
       }
     } catch (err) {
       log(`search settings unavailable, using defaults: ${err}`);
@@ -571,6 +685,7 @@
 
   const artistList = document.getElementById("artist-suggestions");
   const albumList = document.getElementById("album-suggestions");
+  const queryList = document.getElementById("query-suggestions");
 
   artistInput.addEventListener("input", () => {
     clearErrors();
@@ -631,8 +746,39 @@
     );
   });
 
+  queryInput.addEventListener("input", () => {
+    clearErrors();
+    clearTimeout(queryTimer);
+    const token = ++queryReq;
+    const query = queryInput.value;
+    // Editing the text invalidates the release that was picked from the list.
+    if (selectedRelease && normalize(query) !== normalize(selectedLabel)) {
+      selectedRelease = null;
+      selectedLabel = "";
+    }
+    const normalized = normalize(query);
+    const cached = queryCache.get(normalized);
+    if (cached) {
+      renderQuerySuggestions(cached);
+      setInputBusy(queryInput, querySpinner, false);
+    } else {
+      const known = locallyKnownQuery(query);
+      if (known && known.length) {
+        renderQuerySuggestions(known);
+      } else {
+        queryList.hidden = true;
+      }
+      setInputBusy(queryInput, querySpinner, normalized.length >= suggestMinChars);
+    }
+    queryTimer = setTimeout(
+      () => loadQuerySuggestions(query, token),
+      suggestDebounce
+    );
+  });
+
   artistInput.addEventListener("focus", () => {
     albumList.hidden = true;
+    queryList.hidden = true;
     if (artistList._items && artistList._items.length) {
       artistList.hidden = false;
       positionSuggestions(artistList, artistInput);
@@ -640,9 +786,18 @@
   });
   albumInput.addEventListener("focus", () => {
     artistList.hidden = true;
+    queryList.hidden = true;
     if (albumList._items && albumList._items.length) {
       albumList.hidden = false;
       positionSuggestions(albumList, albumInput);
+    }
+  });
+  queryInput.addEventListener("focus", () => {
+    artistList.hidden = true;
+    albumList.hidden = true;
+    if (queryList._items && queryList._items.length) {
+      queryList.hidden = false;
+      positionSuggestions(queryList, queryInput);
     }
   });
 
@@ -650,12 +805,14 @@
   const hideSuggestions = () => {
     artistList.hidden = true;
     albumList.hidden = true;
+    queryList.hidden = true;
   };
   window.addEventListener("resize", hideSuggestions);
   window.addEventListener("scroll", hideSuggestions, true);
 
   bindSuggestKeys(artistInput, artistList);
   bindSuggestKeys(albumInput, albumList);
+  bindSuggestKeys(queryInput, queryList);
 
   document.addEventListener("pointerdown", (event) => {
     if (!artistList.contains(event.target) && event.target !== artistInput) {
@@ -664,6 +821,47 @@
     if (!albumList.contains(event.target) && event.target !== albumInput) {
       albumList.hidden = true;
     }
+    if (!queryList.contains(event.target) && event.target !== queryInput) {
+      queryList.hidden = true;
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Lookup mode (persisted across launches)
+  // -------------------------------------------------------------------------
+  const MODE_KEY = "download-album.lookup-mode";
+  let unifiedMode = false;
+
+  function readMode() {
+    try {
+      return localStorage.getItem(MODE_KEY) === "unified";
+    } catch {
+      return false;
+    }
+  }
+
+  function applyMode(unified, { persist = true, focus = true } = {}) {
+    unifiedMode = unified;
+    splitFields.hidden = unified;
+    queryField.hidden = !unified;
+    unifiedToggle.checked = unified;
+    selectedRelease = null;
+    selectedLabel = "";
+    hideSuggestions();
+    clearErrors();
+
+    if (persist) {
+      try {
+        localStorage.setItem(MODE_KEY, unified ? "unified" : "split");
+      } catch {
+        // Private/locked storage: the toggle still works for this session.
+      }
+    }
+    if (focus) (unified ? queryInput : albumInput).focus();
+  }
+
+  unifiedToggle.addEventListener("change", () => {
+    applyMode(unifiedToggle.checked);
   });
 
   // -------------------------------------------------------------------------
@@ -706,6 +904,7 @@
     submitBtn.classList.toggle("busy", isBusy);
     submitLabel.textContent = isBusy ? "Downloading…" : "Download";
     statusSpinner.hidden = !isBusy;
+    unifiedToggle.disabled = isBusy;
   }
 
   async function onSubmit(event) {
@@ -714,11 +913,18 @@
     clearErrors();
     artistList.hidden = true;
     albumList.hidden = true;
+    queryList.hidden = true;
 
     const artist = artistInput.value.trim();
     const album = albumInput.value.trim();
+    const query = queryInput.value.trim();
 
-    if (!album) {
+    if (unifiedMode) {
+      if (!query) {
+        fieldError(queryInput, queryError, "Enter an artist and album.");
+        return;
+      }
+    } else if (!album) {
       fieldError(albumInput, albumError, "Enter an album name.");
       return;
     }
@@ -728,10 +934,25 @@
     openFolderBtn.hidden = true;
     logEl.textContent = "";
     setStatus("Starting…", { progress: 2 });
-    log(`Looking up "${album}"${artist ? ` by ${artist}` : ""}`);
+    log(
+      unifiedMode
+        ? `Looking up "${query}"`
+        : `Looking up "${album}"${artist ? ` by ${artist}` : ""}`
+    );
 
     try {
-      const summary = await invoke("download_album", { artist, album });
+      let summary;
+      if (unifiedMode) {
+        if (selectedRelease && normalize(query) === normalize(selectedLabel)) {
+          summary = await invoke("download_album_release", {
+            mbid: selectedRelease.id,
+          });
+        } else {
+          summary = await invoke("download_album_combined", { query });
+        }
+      } else {
+        summary = await invoke("download_album", { artist, album });
+      }
       lastDestination = summary.destination || "";
       const failed = Array.isArray(summary.failed) ? summary.failed : [];
       if (failed.length) {
@@ -821,6 +1042,7 @@
         log("Progress events unavailable; only the final result will be shown.");
       }
       await loadSearchConfig();
+      applyMode(readMode(), { persist: false });
       await checkEnvironment();
     } catch (err) {
       envDot.className = "dot warn";
