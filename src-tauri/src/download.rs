@@ -266,18 +266,28 @@ pub async fn download(
         )
     })?;
 
+    download_release(app, mb, best.id).await
+}
+
+/// Download a release the caller has already chosen (an autocomplete pick, or
+/// the best hit for a unified free-text query). Skips the second search.
+pub async fn download_release(
+    app: AppHandle,
+    mb: MusicBrainz,
+    mbid: String,
+) -> Result<DownloadSummary, String> {
+    let detail = mb
+        .get_release(&mbid)
+        .await
+        .map_err(|e| format!("Could not load release details: {e}"))?;
+
     emit(
         &app,
         "lookup",
         0,
         0,
-        format!("Matched: {} — {}", best.artist, best.title),
+        format!("Matched: {} — {}", detail.display_artist(), detail.title),
     );
-
-    let detail = mb
-        .get_release(&best.id)
-        .await
-        .map_err(|e| format!("Could not load release details: {e}"))?;
 
     let tracks = detail.planned_tracks();
     if tracks.is_empty() {

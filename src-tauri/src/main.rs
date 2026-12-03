@@ -38,6 +38,19 @@ async fn search_albums(
         .map_err(|e| format!("MusicBrainz search failed: {e}"))
 }
 
+/// Autocomplete for the single field: the query may contain both artist and
+/// album, and results are ranked by MusicBrainz relevance.
+#[command]
+async fn search_albums_combined(
+    state: State<'_, MbState>,
+    query: String,
+) -> Result<Vec<ReleaseSuggestion>, String> {
+    let mb = client(&state)?;
+    mb.search_releases_combined(&query)
+        .await
+        .map_err(|e| format!("MusicBrainz search failed: {e}"))
+}
+
 /// Autocomplete suggestions for artists as the user types.
 #[command]
 async fn search_artists(
@@ -85,6 +98,43 @@ async fn download_album(
     }
     let mb = client(&state)?;
     download::download(app, mb, artist, album).await
+}
+
+/// Download a release the UI already picked from the unified dropdown.
+#[command]
+async fn download_album_release(
+    app: AppHandle,
+    state: State<'_, MbState>,
+    mbid: String,
+) -> Result<DownloadSummary, String> {
+    let mbid = mbid.trim().to_string();
+    if mbid.is_empty() {
+        return Err("No release selected.".into());
+    }
+    let mb = client(&state)?;
+    download::download_release(app, mb, mbid).await
+}
+
+/// Resolve a free-text artist/album query, then download the best match.
+#[command]
+async fn download_album_combined(
+    app: AppHandle,
+    state: State<'_, MbState>,
+    query: String,
+) -> Result<DownloadSummary, String> {
+    let query = query.trim().to_string();
+    if query.is_empty() {
+        return Err("Enter an artist and album.".into());
+    }
+    let mb = client(&state)?;
+    let best = mb
+        .search_releases_combined(&query)
+        .await
+        .map_err(|e| format!("MusicBrainz search failed: {e}"))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("No release found on MusicBrainz for \"{query}\"."))?;
+    download::download_release(app, mb, best.id).await
 }
 
 /// Report whether yt-dlp/ffmpeg were found, for the UI status line.
@@ -155,7 +205,10 @@ fn main() {
             check_environment,
             open_folder,
             download_album,
+            download_album_release,
+            download_album_combined,
             search_albums,
+            search_albums_combined,
             search_artists,
             search_config,
             get_release_metadata,

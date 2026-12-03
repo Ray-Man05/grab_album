@@ -265,6 +265,43 @@ impl MusicBrainz {
         Ok(items)
     }
 
+    /// Search releases with a single free-text query that may contain both the
+    /// artist and the album name (used by the unified lookup field).
+    pub async fn search_releases_combined(
+        &self,
+        query: &str,
+    ) -> Result<Vec<ReleaseSuggestion>, Box<dyn std::error::Error>> {
+        let query = query.trim();
+        if query.is_empty() || !query.chars().any(|c| c.is_alphanumeric()) {
+            return Ok(Vec::new());
+        }
+
+        let key = combined_cache_key(query);
+        if let Some(items) = self.cache_get(&key) {
+            return Ok(items);
+        }
+
+        let lucene = build_combined_query(query, &self.search);
+        let url = format!(
+            "{}release?query={}&limit={}&fmt=json",
+            MUSICBRAINZ_BASE,
+            urlencoding::encode(&lucene),
+            self.search.fetch_limit
+        );
+
+        let mine = self.release_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let check = StaleCheck {
+            seq: &self.release_seq,
+            mine,
+        };
+        let Some(resp): Option<ReleaseSearchResponse> = self.search_json(&url, check).await? else {
+            return Ok(Vec::new());
+        };
+        let items = collapse_versions(resp.releases, &self.search);
+        self.cache_put(key, &items);
+        Ok(items)
+    }
+
     /// Search for artists by name (used for artist autocomplete).
     pub async fn search_artists(
         &self,
@@ -421,6 +458,22 @@ pub fn build_release_query(artist: &str, album: &str, search: &SearchSettings) -
     parts.join(" AND ")
 }
 
+/// Build a query for one free-text box where the user may type the artist, the
+/// album, or both in any order. Plain (unfielded) Lucene terms search across
+/// the release index, so no guessing at a split is needed.
+pub fn build_combined_query(query: &str, search: &SearchSettings) -> String {
+    let mut parts: Vec<String> = free_query(query).into_iter().collect();
+
+    if let Some(filter) = list_term("primarytype", &search.primary_types) {
+        parts.push(filter);
+    }
+    if let Some(filter) = list_term("status", &search.statuses) {
+        parts.push(filter);
+    }
+
+    parts.join(" AND ")
+}
+
 /// `["album"]` → `primarytype:(album)`; `["album", "ep"]` → `primarytype:(album OR ep)`.
 fn list_term(field: &str, values: &[String]) -> Option<String> {
     if values.is_empty() {
@@ -524,6 +577,12 @@ fn cache_key(artist: &str, album: &str) -> String {
     format!("{}|{}", normalize(artist), normalize(album))
 }
 
+/// Free-text queries get their own namespace so they can never collide with an
+/// artist/album pair.
+fn combined_cache_key(query: &str) -> String {
+    format!("q|{}", normalize(query))
+}
+
 fn normalize(value: &str) -> String {
     value
         .split_whitespace()
@@ -537,7 +596,22 @@ fn normalize(value: &str) -> String {
 /// Words of a single character are left unwildcarded: `A*` would match almost
 /// the whole catalogue and MusicBrainz answers those with a 503.
 fn field_query(field: &str, value: &str) -> Option<String> {
-    let tokens: Vec<&str> = value.split_whitespace().collect();
+    terms_query(value).map(|terms| format!("{field}:{terms}"))
+}
+
+/// `(Pyramid AND Son*)` — the same term rules as `field_query`, without a field
+/// prefix, for queries that may span the artist and release names.
+fn free_query(value: &str) -> Option<String> {
+    terms_query(value)
+}
+
+fn terms_query(value: &str) -> Option<String> {
+    // Punctuation-only tokens (a lone dash, an em dash) would be escaped into
+    // literal terms MusicBrainz can never match; drop them instead.
+    let tokens: Vec<&str> = value
+        .split_whitespace()
+        .filter(|token| token.chars().any(|ch| ch.is_alphanumeric()))
+        .collect();
     if tokens.is_empty() {
         return None;
     }
@@ -556,7 +630,7 @@ fn field_query(field: &str, value: &str) -> Option<String> {
         })
         .collect();
 
-    Some(format!("{field}:({})", terms.join(" AND ")))
+    Some(format!("({})", terms.join(" AND ")))
 }
 
 /// Escape every Lucene metacharacter so user input can never add operators,
@@ -841,6 +915,37 @@ mod tests {
     }
 
     #[test]
+    fn combined_query_searches_all_words_across_fields() {
+        let settings = search_settings();
+        assert_eq!(
+            build_combined_query("OK Computer Radiohead", &settings),
+            r#"(OK AND Computer AND Radiohead*) AND primarytype:(album) AND status:(official)"#
+        );
+        assert_eq!(
+            build_combined_query("  ", &settings),
+            r#"primarytype:(album) AND status:(official)"#
+        );
+    }
+
+    #[test]
+    fn combined_query_drops_punctuation_only_tokens() {
+        let settings = search_settings();
+        assert_eq!(
+            build_combined_query("Radiohead — OK Computer", &settings),
+            r#"(Radiohead AND OK AND Computer*) AND primarytype:(album) AND status:(official)"#
+        );
+    }
+
+    #[test]
+    fn combined_query_escapes_metacharacters() {
+        let settings = search_settings();
+        assert_eq!(
+            build_combined_query(r#"The "Band" OK"#, &settings),
+            r#"(The AND \"Band\" AND OK*) AND primarytype:(album) AND status:(official)"#
+        );
+    }
+
+    #[test]
     fn query_escapes_metacharacters() {
         assert_eq!(
             q(r#"The "Band""#, "Album"),
@@ -1077,6 +1182,18 @@ mod tests {
         let settings = search_settings();
         let items = collapse_versions(resp.releases, &settings);
         assert_eq!(items.len(), settings.max_results);
+    }
+
+    #[test]
+    fn combined_cache_key_is_namespaced() {
+        assert_eq!(
+            combined_cache_key("  OK   Computer "),
+            combined_cache_key("ok computer")
+        );
+        assert_ne!(
+            combined_cache_key("OK Computer"),
+            cache_key("OK Computer", "")
+        );
     }
 
     #[test]
