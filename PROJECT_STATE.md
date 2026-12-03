@@ -55,6 +55,8 @@ thread so the UI stays responsive.
   before the request.
 - Pressings collapse to one entry per release group, preferring
   `US → GB → XW → XE`, then the earliest date, then the smallest tracklist.
+- Unified mode sends the whole box as unfielded Lucene terms, so artist and
+  album words can appear in any order; the same filters and dedupe apply.
 - Interactive autocomplete: 180 ms debounce, 2-character minimum, 8 s deadline,
   3 attempts, 1 req/s throttle, 600 s response cache.
 - Stale requests are abandoned on the next keystroke.
@@ -79,6 +81,9 @@ and network throttling.
 - Dark Catppuccin-mocha palette, sky-blue accent (`#89b4fa`).
 - Custom title bar (decorations off), artist field narrower than album field,
   single Download button, no page scroll.
+- Optional unified mode: one field searches artist and album together. A toggle
+  in the collapsible Settings section switches between layouts and the choice
+  is stored in `localStorage`, so it survives relaunches.
 - Autocomplete dropdown with instant cached/prefix matches, plus an inline
   spinner and "Searching MusicBrainz…" row while a lookup is in flight.
 - Failure feedback: "Couldn't reach MusicBrainz — try again".
@@ -104,9 +109,10 @@ were found. Installer builds use `cargo tauri build` (not yet exercised).
 Working and verified end to end:
 
 - Album search, dedupe, caching, stale-request cancellation.
+- Split and unified lookup modes, with the choice persisted across launches.
 - Full download with correct tags, embedded cover, and skip-on-rerun.
 - Autocomplete and download progress feedback.
-- 31 unit tests pass; release build succeeds.
+- 35 unit tests pass; release build succeeds.
 
 Not done yet:
 
