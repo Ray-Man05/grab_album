@@ -282,6 +282,21 @@
     positionSuggestions(list, input);
   }
 
+  /**
+   * Scroll the dropdown just enough to reveal `node`, without using
+   * `scrollIntoView`: that can scroll ancestor containers (and even the page),
+   * which the global scroll handler would treat as "the page moved".
+   */
+  function revealItem(list, node) {
+    const listRect = list.getBoundingClientRect();
+    const nodeRect = node.getBoundingClientRect();
+    if (nodeRect.top < listRect.top) {
+      list.scrollTop -= listRect.top - nodeRect.top;
+    } else if (nodeRect.bottom > listRect.bottom) {
+      list.scrollTop += nodeRect.bottom - listRect.bottom;
+    }
+  }
+
   function moveHighlight(list, delta) {
     const items = list._items || [];
     if (!items.length || list.hidden) return;
@@ -291,7 +306,7 @@
     if (next >= nodes.length) next = 0;
     nodes.forEach((node) => node.classList.remove("highlighted"));
     nodes[next].classList.add("highlighted");
-    nodes[next].scrollIntoView({ block: "nearest" });
+    revealItem(list, nodes[next]);
     list._highlight = next;
   }
 
@@ -802,7 +817,12 @@
   });
 
   // A fixed-position dropdown would drift if the page moves underneath it.
-  const hideSuggestions = () => {
+  // Scrolls originating inside a dropdown (wheel or keyboard highlight) move
+  // the list, not the page, so they must not dismiss it.
+  const hideSuggestions = (event) => {
+    if (event && event.target instanceof Element && event.target.closest(".suggestions")) {
+      return;
+    }
     artistList.hidden = true;
     albumList.hidden = true;
     queryList.hidden = true;
