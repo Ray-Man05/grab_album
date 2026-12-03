@@ -14,6 +14,9 @@ const EMBEDDED: &str = include_str!("../config.toml");
 pub struct Settings {
     pub search: SearchSettings,
     pub network: NetworkSettings,
+    /// Optional so older user configs without a `[download]` table keep working.
+    #[serde(default)]
+    pub download: DownloadSettings,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -44,6 +47,101 @@ pub struct NetworkSettings {
     pub min_interval_ms: u64,
     pub timeout_secs: u64,
     pub max_attempts: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DownloadSettings {
+    /// Audio codec/container name passed to yt-dlp, e.g. `opus` or `mp3`.
+    pub format: String,
+}
+
+impl Default for DownloadSettings {
+    fn default() -> Self {
+        Self {
+            format: AudioFormat::Opus.yt_dlp_name().to_string(),
+        }
+    }
+}
+
+impl DownloadSettings {
+    pub fn audio_format(&self) -> AudioFormat {
+        AudioFormat::parse(&self.format)
+    }
+}
+
+/// Output audio format.
+///
+/// Opus is the default because YouTube serves Opus natively: yt-dlp can copy
+/// that stream into an `.opus` file without re-encoding, which is the highest
+/// quality the source allows. Any other format re-encodes and loses quality.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioFormat {
+    Opus,
+    Mp3,
+    M4a,
+    Aac,
+    Alac,
+    Flac,
+    Vorbis,
+    Wav,
+}
+
+impl AudioFormat {
+    /// Parse a user-facing format name, falling back to Opus for unknown input.
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "mp3" => Self::Mp3,
+            "m4a" => Self::M4a,
+            "aac" => Self::Aac,
+            "alac" => Self::Alac,
+            "flac" => Self::Flac,
+            "vorbis" | "ogg" => Self::Vorbis,
+            "wav" => Self::Wav,
+            _ => Self::Opus,
+        }
+    }
+
+    /// Name accepted by yt-dlp's `--audio-format`.
+    pub fn yt_dlp_name(self) -> &'static str {
+        match self {
+            Self::Opus => "opus",
+            Self::Mp3 => "mp3",
+            Self::M4a => "m4a",
+            Self::Aac => "aac",
+            Self::Alac => "alac",
+            Self::Flac => "flac",
+            Self::Vorbis => "vorbis",
+            Self::Wav => "wav",
+        }
+    }
+
+    /// Extension yt-dlp writes after extracting the audio.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Opus => "opus",
+            Self::Mp3 => "mp3",
+            Self::M4a | Self::Aac | Self::Alac => "m4a",
+            Self::Flac => "flac",
+            Self::Vorbis => "ogg",
+            Self::Wav => "wav",
+        }
+    }
+
+    /// Whether the source stream can be copied instead of transcoded.
+    pub fn is_opus(self) -> bool {
+        matches!(self, Self::Opus)
+    }
+
+    /// Whether ffmpeg can embed a front cover in this container.
+    ///
+    /// Ogg (Opus/Vorbis) is excluded: ffmpeg has no METADATA_BLOCK_PICTURE
+    /// writer, so the folder's `cover.jpg` is what players use instead.
+    pub fn supports_embedded_cover(self) -> bool {
+        matches!(
+            self,
+            Self::Mp3 | Self::M4a | Self::Aac | Self::Alac | Self::Flac
+        )
+    }
 }
 
 /// The subset of `[search]` the frontend needs.
@@ -109,6 +207,8 @@ impl Settings {
         n.min_interval_ms = n.min_interval_ms.max(1_000);
         n.timeout_secs = n.timeout_secs.clamp(1, 120);
         n.max_attempts = n.max_attempts.clamp(1, 10);
+
+        self.download.format = self.download.audio_format().yt_dlp_name().to_string();
         self
     }
 }
@@ -199,6 +299,43 @@ mod tests {
         );
         assert!(settings.search.max_results <= settings.search.fetch_limit);
         assert!(settings.network.min_interval_ms >= 1_000);
+        assert_eq!(settings.download.format, "opus");
+    }
+
+    #[test]
+    fn download_format_is_normalised_and_invalid_values_fall_back_to_opus() {
+        let mut settings: Settings = toml::from_str(EMBEDDED).unwrap();
+
+        settings.download.format = "MP3".into();
+        assert_eq!(settings.clone().sanitized().download.format, "mp3");
+
+        settings.download.format = "ogg".into();
+        assert_eq!(settings.clone().sanitized().download.format, "vorbis");
+
+        settings.download.format = "not-a-format".into();
+        assert_eq!(settings.sanitized().download.format, "opus");
+    }
+
+    #[test]
+    fn audio_format_maps_to_yt_dlp_name_and_extension() {
+        assert_eq!(AudioFormat::parse("opus").extension(), "opus");
+        assert_eq!(AudioFormat::parse("vorbis").extension(), "ogg");
+        assert_eq!(AudioFormat::parse("aac").extension(), "m4a");
+        assert_eq!(AudioFormat::parse("alac").extension(), "m4a");
+        assert_eq!(AudioFormat::parse("flac").yt_dlp_name(), "flac");
+        assert!(AudioFormat::parse("opus").is_opus());
+        assert!(!AudioFormat::parse("mp3").is_opus());
+        assert!(!AudioFormat::parse("opus").supports_embedded_cover());
+        assert!(AudioFormat::parse("mp3").supports_embedded_cover());
+        assert!(AudioFormat::parse("flac").supports_embedded_cover());
+    }
+
+    #[test]
+    fn missing_download_table_defaults_to_opus() {
+        let mut base: toml::Value = toml::from_str(EMBEDDED).unwrap();
+        base.as_table_mut().unwrap().remove("download");
+        let settings: Settings = base.try_into().unwrap();
+        assert_eq!(settings.download.audio_format(), AudioFormat::Opus);
     }
 
     #[test]

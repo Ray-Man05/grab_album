@@ -4,6 +4,15 @@
 # copy it to %APPDATA%\download-album\config.toml and edit the copy; keys
 # missing from the copy fall back to the values below.
 
+[download]
+
+# Audio format written to disk: opus, mp3, m4a, aac, alac, flac, vorbis or wav.
+#
+# "opus" is the default because it is also the highest quality the source can
+# give: YouTube serves Opus natively, so the original stream is copied into the
+# output file without re-encoding. Every other format forces a transcode.
+format = "opus"
+
 [search]
 
 # Releases requested from MusicBrainz per query. A single larger request is

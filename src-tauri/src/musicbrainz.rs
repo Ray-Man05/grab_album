@@ -800,12 +800,13 @@ pub struct PlannedTrack {
 }
 
 impl PlannedTrack {
-    /// `01 - Title` or `1-01 - Title` when the release has multiple discs.
+    /// `3. Commotion`, or `1-03. Commotion` when the release has multiple
+    /// discs (the disc prefix stops same-numbered tracks from colliding).
     pub fn file_stem(&self) -> String {
         if self.multi_disc {
-            format!("{}-{:02} - {}", self.disc, self.number, self.title)
+            format!("{}-{:02}. {}", self.disc, self.number, self.title)
         } else {
-            format!("{:02} - {}", self.number, self.title)
+            format!("{}. {}", self.number, self.title)
         }
     }
 }
@@ -1050,11 +1051,11 @@ mod tests {
     }
 
     #[test]
-    fn file_stem_is_zero_padded() {
+    fn file_stem_is_track_number_then_title() {
         let release = parse_release(RELEASE_JSON);
         let tracks = release.planned_tracks();
-        assert_eq!(tracks[0].file_stem(), "01 - First");
-        assert_eq!(tracks[1].file_stem(), "02 - Second");
+        assert_eq!(tracks[0].file_stem(), "1. First");
+        assert_eq!(tracks[1].file_stem(), "2. Second");
     }
 
     #[test]
@@ -1070,8 +1071,8 @@ mod tests {
         let tracks = parse_release(json).planned_tracks();
         assert_eq!(tracks.len(), 2);
         assert!(tracks[0].multi_disc);
-        assert_eq!(tracks[0].file_stem(), "1-01 - One");
-        assert_eq!(tracks[1].file_stem(), "2-01 - Two");
+        assert_eq!(tracks[0].file_stem(), "1-01. One");
+        assert_eq!(tracks[1].file_stem(), "2-01. Two");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Album download pipeline.
 //!
 //! MusicBrainz gives us a verified tracklist, then each track is fetched from
-//! YouTube with `yt-dlp`, converted to MP3, tagged with `ffmpeg` and written to
+//! YouTube with `yt-dlp`, written in the configured format (Opus by default,
+//! copied from YouTube's native stream), tagged with `ffmpeg` and saved to
 //! `Music/<Album Artist>/<Album>/`.
 
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use std::process::Command;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+use crate::config::{AudioFormat, Settings};
 use crate::musicbrainz::{MusicBrainz, PlannedTrack};
 
 /// Progress event sent to the frontend during a download.
@@ -303,6 +305,10 @@ pub async fn download_release(
         .map(|s| s.to_string());
     let release_id = detail.id.clone();
 
+    // Read settings at download time so editing the user config takes effect
+    // on the next album without a restart.
+    let audio = Settings::load_or_default().download.audio_format();
+
     emit(
         &app,
         "plan",
@@ -320,6 +326,7 @@ pub async fn download_release(
             &album_title,
             year.as_deref(),
             &tracks,
+            audio,
         )
     })
     .await
@@ -335,6 +342,7 @@ fn run_blocking(
     album_title: &str,
     year: Option<&str>,
     tracks: &[PlannedTrack],
+    audio: AudioFormat,
 ) -> Result<DownloadSummary, String> {
     let tools = Tools::require()?;
 
@@ -364,7 +372,11 @@ fn run_blocking(
             format!("Downloading {}/{} — {}", index + 1, total, track.title),
         );
 
-        let file_name = format!("{}.mp3", sanitize_component(&track.file_stem()));
+        let file_name = format!(
+            "{}.{}",
+            sanitize_component(&track.file_stem()),
+            audio.extension()
+        );
         let dest = dest_dir.join(&file_name);
 
         if dest.is_file() {
@@ -389,6 +401,7 @@ fn run_blocking(
             &dest_dir,
             &dest,
             cover.as_deref(),
+            audio,
         ) {
             Ok(()) => {
                 downloaded += 1;
@@ -476,6 +489,7 @@ fn download_one(
     work_dir: &Path,
     dest: &Path,
     cover: Option<&Path>,
+    audio: AudioFormat,
 ) -> Result<(), String> {
     // Per-track scratch space so stale files can never be reused.
     let scratch = work_dir.join(".tmp");
@@ -489,7 +503,8 @@ fn download_one(
         .unwrap_or_else(|| PathBuf::from("."));
 
     let query = format!("{} - {}", track.artist, track.title);
-    let output = hidden_command(&tools.yt_dlp)
+    let mut yt_dlp = hidden_command(&tools.yt_dlp);
+    yt_dlp
         .arg("--ignore-config")
         .arg("--no-playlist")
         .arg("--no-warnings")
@@ -499,13 +514,31 @@ fn download_one(
         .arg("20")
         .arg("--retries")
         .arg("3")
+        // YouTube's Opus stream is copied into the output untouched, so
+        // preferring it avoids a lossy transcode. Other targets need whatever
+        // the best available source is.
         .arg("-f")
-        .arg("bestaudio/best")
+        .arg(if audio.is_opus() {
+            "bestaudio[acodec=opus]/bestaudio"
+        } else {
+            "bestaudio/best"
+        })
         .arg("-x")
         .arg("--audio-format")
-        .arg("mp3")
+        .arg(audio.yt_dlp_name())
         .arg("--audio-quality")
-        .arg("0")
+        .arg("0");
+
+    if audio.is_opus() {
+        // yt-dlp leaves libopus at its 96 kbps default when a transcode is
+        // needed; ask for the codec's maximum instead. When the source is
+        // already Opus, yt-dlp copies it and these options are ignored.
+        yt_dlp
+            .arg("--postprocessor-args")
+            .arg("ExtractAudio:-b:a 512k -vbr on");
+    }
+
+    let output = yt_dlp
         .arg("--ffmpeg-location")
         .arg(&ffmpeg_dir)
         .arg("-o")
@@ -514,7 +547,7 @@ fn download_one(
         .output()
         .map_err(|e| format!("could not run yt-dlp: {e}"))?;
 
-    let raw = scratch.join("track.mp3");
+    let raw = scratch.join(format!("track.{}", audio.extension()));
     if !output.status.success() || !raw.is_file() {
         let msg = tail(&output.stderr, 240);
         let _ = std::fs::remove_dir_all(&scratch);
@@ -527,7 +560,7 @@ fn download_one(
 
     // Tag + attach artwork. Written to a temp file first so an interrupted run
     // never leaves a half-written track behind.
-    let staging = dest.with_extension("part.mp3");
+    let staging = dest.with_extension(format!("part.{}", audio.extension()));
     let mut cmd = hidden_command(&tools.ffmpeg);
     cmd.arg("-y")
         .arg("-loglevel")
@@ -535,12 +568,15 @@ fn download_one(
         .arg("-i")
         .arg(&raw);
 
-    if let Some(cover) = cover {
+    // Ogg containers cannot hold ffmpeg's attached pictures; for those the
+    // cover stays next to the tracks as `cover.jpg`.
+    let embedded_cover = cover.filter(|_| audio.supports_embedded_cover());
+    if let Some(cover) = embedded_cover {
         cmd.arg("-i").arg(cover);
     }
 
     cmd.arg("-map").arg("0:a");
-    if cover.is_some() {
+    if embedded_cover.is_some() {
         cmd.arg("-map")
             .arg("1:v")
             .arg("-c:v")
@@ -549,11 +585,15 @@ fn download_one(
             .arg("attached_pic");
     }
 
-    cmd.arg("-c:a")
-        .arg("copy")
-        .arg("-id3v2_version")
-        .arg("3")
-        .arg("-metadata")
+    cmd.arg("-c:a").arg("copy");
+
+    // ID3 is MP3-only; Opus/Vorbis use Vorbis comments and MP4 uses its own
+    // atoms, so ffmpeg must not be handed an ID3 option for those.
+    if audio == AudioFormat::Mp3 {
+        cmd.arg("-id3v2_version").arg("3");
+    }
+
+    cmd.arg("-metadata")
         .arg(format!("title={}", track.title))
         .arg("-metadata")
         .arg(format!("artist={}", track.artist))
@@ -569,7 +609,7 @@ fn download_one(
     if let Some(year) = year {
         cmd.arg("-metadata").arg(format!("date={}", year));
     }
-    if cover.is_some() {
+    if embedded_cover.is_some() {
         cmd.arg("-metadata:s:v")
             .arg("title=Album cover")
             .arg("-metadata:s:v")

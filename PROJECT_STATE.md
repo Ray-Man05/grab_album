@@ -9,8 +9,9 @@ tagged, organized music folder:
 
 1. Look the album up on MusicBrainz and take its official tracklist.
 2. Download each track from YouTube with `yt-dlp` (`ytsearch1:`).
-3. Convert to MP3 and write ID3 tags + cover art with `ffmpeg`.
-4. Save to `Music/<Album Artist>/<Album>/`.
+3. Write the audio in the configured format (Opus by default, copied from
+   YouTube's native stream) with tags and cover art via `ffmpeg`.
+4. Save to `Music/<Album Artist>/<Album>/` as `3. Track Name.opus`.
 
 The goal is zero setup for end users and a very simple UI with most of the
 logic in the backend.
@@ -41,8 +42,12 @@ src-tauri/config.toml  tunable defaults
 - `plan` — release details give the ordered tracklist.
 - `track` / `skip` / `track-done` / `track-error` — per-track work.
   Existing files are skipped, so re-running an album is cheap.
-- `artwork` — front cover from the Cover Art Archive, saved as `cover.jpg`
-  and embedded in each MP3.
+- `artwork` — front cover from the Cover Art Archive, saved as `cover.jpg`.
+  It is embedded in formats that support it (MP3, M4A, FLAC); Ogg/Opus keeps
+  the folder image because ffmpeg cannot write Ogg cover art.
+- File names are `[track number]. [track name]`, e.g. `3. Commotion.opus`.
+  Multi-disc releases prefix the disc (`1-03. Commotion.opus`) so tracks from
+  different discs cannot collide.
 - `done` — summary with downloaded/skipped/failed counts.
 
 Progress is emitted on the `download-progress` event; per-track failures are
@@ -74,7 +79,12 @@ A user can copy it to:
 Keys missing from the user file fall back to the embedded values. Values are
 clamped to safe ranges. Settings cover fetch/show limits, score threshold,
 filters, preferred countries, debounce/min chars, cache TTL, retry/deadline,
-and network throttling.
+network throttling, and the output audio format.
+
+`[download] format` selects the codec/container: `opus` (default), `mp3`,
+`m4a`, `aac`, `alac`, `flac`, `vorbis`, or `wav`. Opus is the highest-quality
+choice because YouTube serves Opus natively, so the stream is copied without
+re-encoding; every other format is transcoded.
 
 ## UI
 
@@ -110,9 +120,9 @@ Working and verified end to end:
 
 - Album search, dedupe, caching, stale-request cancellation.
 - Split and unified lookup modes, with the choice persisted across launches.
-- Full download with correct tags, embedded cover, and skip-on-rerun.
+- Full download with correct tags, Opus output by default, and skip-on-rerun.
 - Autocomplete and download progress feedback.
-- 35 unit tests pass; release build succeeds.
+- 38 unit tests pass; release build succeeds.
 
 Not done yet:
 
