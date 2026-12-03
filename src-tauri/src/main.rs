@@ -8,6 +8,7 @@ use tauri::{AppHandle, State};
 
 mod config;
 mod download;
+mod lyrics;
 mod musicbrainz;
 
 use config::UiSettings;

@@ -17,6 +17,22 @@ pub struct Settings {
     /// Optional so older user configs without a `[download]` table keep working.
     #[serde(default)]
     pub download: DownloadSettings,
+    /// Optional so older user configs without a `[lyrics]` table keep working.
+    #[serde(default)]
+    pub lyrics: LyricsSettings,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct LyricsSettings {
+    /// Fetch lyrics from LRCLIB and embed them while tagging.
+    pub enabled: bool,
+}
+
+impl Default for LyricsSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -130,6 +146,18 @@ impl AudioFormat {
     /// Whether the source stream can be copied instead of transcoded.
     pub fn is_opus(self) -> bool {
         matches!(self, Self::Opus)
+    }
+
+    /// Whether the container wants `track=3/12` instead of separate total tags.
+    pub fn uses_combined_numbers(self) -> bool {
+        matches!(self, Self::Mp3 | Self::M4a | Self::Aac | Self::Alac)
+    }
+
+    /// Whether the container stores Vorbis comments, whose canonical field
+    /// names are uppercase and have no underscore (`ALBUMARTIST`,
+    /// `TRACKNUMBER`, `MUSICBRAINZ_ALBUMID`, …).
+    pub fn uses_vorbis_comments(self) -> bool {
+        matches!(self, Self::Opus | Self::Vorbis | Self::Flac)
     }
 
     /// Whether ffmpeg can embed a front cover in this container.
@@ -300,6 +328,25 @@ mod tests {
         assert!(settings.search.max_results <= settings.search.fetch_limit);
         assert!(settings.network.min_interval_ms >= 1_000);
         assert_eq!(settings.download.format, "opus");
+        assert!(settings.lyrics.enabled);
+    }
+
+    #[test]
+    fn missing_lyrics_table_defaults_to_enabled() {
+        let mut base: toml::Value = toml::from_str(EMBEDDED).unwrap();
+        base.as_table_mut().unwrap().remove("lyrics");
+        let settings: Settings = base.try_into().unwrap();
+        assert!(settings.lyrics.enabled);
+    }
+
+    #[test]
+    fn empty_lyrics_table_defaults_to_enabled() {
+        let mut base: toml::Value = toml::from_str(EMBEDDED).unwrap();
+        base.as_table_mut()
+            .unwrap()
+            .insert("lyrics".into(), toml::Value::Table(toml::Table::new()));
+        let settings: Settings = base.try_into().unwrap();
+        assert!(settings.lyrics.enabled);
     }
 
     #[test]

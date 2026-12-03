@@ -13,6 +13,13 @@
 # output file without re-encoding. Every other format forces a transcode.
 format = "opus"
 
+[lyrics]
+
+# Fetch lyrics from LRCLIB (lrclib.net) and embed them in each track while
+# tagging. Plain lyrics go into LYRICS, timed LRC lyrics into
+# SYNCHRONISEDLYRICS. Tracks LRCLIB does not know are still downloaded.
+enabled = true
+
 [search]
 
 # Releases requested from MusicBrainz per query. A single larger request is

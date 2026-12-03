@@ -12,6 +12,7 @@ toml = "0.8"
 urlencoding = "2.1"
 dirs = "5"
 tokio = { version = "1", features = ["time"] }
+lofty = "0.25"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

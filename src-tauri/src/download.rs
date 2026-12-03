@@ -12,6 +12,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::config::{AudioFormat, Settings};
+use crate::lyrics::{self, Lyrics};
 use crate::musicbrainz::{MusicBrainz, PlannedTrack};
 
 /// Progress event sent to the frontend during a download.
@@ -31,6 +32,29 @@ pub struct DownloadSummary {
     pub destination: String,
     pub downloaded: usize,
     pub failed: Vec<String>,
+}
+
+/// Release-level values written into every track's tags.
+#[derive(Debug, Clone, Default)]
+pub struct AlbumTags {
+    pub release_id: String,
+    pub release_group_id: Option<String>,
+    pub album_artist_id: Option<String>,
+    pub album_artist_sort: Option<String>,
+    pub release_type: Option<String>,
+    pub release_status: Option<String>,
+    pub genre: Option<String>,
+    pub original_date: Option<String>,
+    pub label: Option<String>,
+    pub catalog_number: Option<String>,
+    pub barcode: Option<String>,
+    pub asin: Option<String>,
+    pub script: Option<String>,
+    pub language: Option<String>,
+    pub country: Option<String>,
+    pub date: Option<String>,
+    pub track_total: u32,
+    pub disc_total: u32,
 }
 
 /// External binaries required by the pipeline.
@@ -234,6 +258,68 @@ fn tail(text: &[u8], max: usize) -> String {
     trimmed.chars().skip(start).collect()
 }
 
+/// Canonical Vorbis-comment names for the ffmpeg metadata keys we use. The
+/// MP3/MP4/WAV muxers want the lowercase ffmpeg keys instead.
+const VORBIS_KEYS: &[(&str, &str)] = &[
+    ("title", "TITLE"),
+    ("artist", "ARTIST"),
+    ("album", "ALBUM"),
+    ("album_artist", "ALBUMARTIST"),
+    ("albumartistsort", "ALBUMARTISTSORT"),
+    ("artistsort", "ARTISTSORT"),
+    ("track", "TRACKNUMBER"),
+    ("tracktotal", "TRACKTOTAL"),
+    ("disc", "DISCNUMBER"),
+    ("disctotal", "DISCTOTAL"),
+    ("date", "DATE"),
+    ("originaldate", "ORIGINALDATE"),
+    ("originalyear", "ORIGINALYEAR"),
+    ("genre", "GENRE"),
+    ("label", "LABEL"),
+    ("catalognumber", "CATALOGNUMBER"),
+    ("barcode", "BARCODE"),
+    ("asin", "ASIN"),
+    ("script", "SCRIPT"),
+    ("language", "LANGUAGE"),
+    ("releasecountry", "RELEASECOUNTRY"),
+    ("releasetype", "RELEASETYPE"),
+    ("releasestatus", "RELEASESTATUS"),
+    ("media", "MEDIA"),
+    ("musicbrainz_albumid", "MUSICBRAINZ_ALBUMID"),
+    ("musicbrainz_releasegroupid", "MUSICBRAINZ_RELEASEGROUPID"),
+    ("musicbrainz_albumartistid", "MUSICBRAINZ_ALBUMARTISTID"),
+    ("musicbrainz_artistid", "MUSICBRAINZ_ARTISTID"),
+    ("musicbrainz_trackid", "MUSICBRAINZ_TRACKID"),
+    ("musicbrainz_releasetrackid", "MUSICBRAINZ_RELEASETRACKID"),
+    ("isrc", "ISRC"),
+    ("lyrics", "LYRICS"),
+    ("synchronisedlyrics", "SYNCHRONISEDLYRICS"),
+];
+
+fn tag_key<'a>(audio: AudioFormat, key: &'a str) -> &'a str {
+    if audio.uses_vorbis_comments() {
+        VORBIS_KEYS
+            .iter()
+            .find(|(ffmpeg_key, _)| *ffmpeg_key == key)
+            .map(|(_, vorbis_key)| *vorbis_key)
+            .unwrap_or(key)
+    } else {
+        key
+    }
+}
+
+/// Append one `-metadata key=value` pair, skipping absent or blank values so
+/// empty tags are never written.
+fn add_tag(cmd: &mut Command, audio: AudioFormat, key: &str, value: Option<&str>) {
+    if let Some(value) = value {
+        let value = value.trim();
+        if !value.is_empty() {
+            cmd.arg("-metadata")
+                .arg(format!("{}={}", tag_key(audio, key), value));
+        }
+    }
+}
+
 fn emit(app: &AppHandle, stage: &str, current: usize, total: usize, message: impl Into<String>) {
     let _ = app.emit(
         "download-progress",
@@ -298,16 +384,41 @@ pub async fn download_release(
 
     let album_artist = detail.display_artist();
     let album_title = detail.title.clone();
-    let year = detail
-        .date
-        .as_deref()
-        .and_then(|d| d.get(0..4))
-        .map(|s| s.to_string());
     let release_id = detail.id.clone();
+    let (label, catalog_number) = detail.label_and_catalog();
+    let tags = AlbumTags {
+        release_id: release_id.clone(),
+        release_group_id: detail
+            .release_group
+            .as_ref()
+            .map(|group| group.id.clone())
+            .filter(|id| !id.is_empty()),
+        album_artist_id: detail.album_artist_id(),
+        album_artist_sort: detail.album_artist_sort(),
+        release_type: detail.release_type(),
+        release_status: detail.status.clone(),
+        genre: detail.genre(),
+        original_date: detail.original_date(),
+        label,
+        catalog_number,
+        barcode: detail
+            .barcode
+            .clone()
+            .filter(|value| !value.trim().is_empty()),
+        asin: detail.asin.clone().filter(|value| !value.trim().is_empty()),
+        script: detail.script(),
+        language: detail.language(),
+        country: detail.country.clone(),
+        date: detail.date.clone(),
+        track_total: tracks.len() as u32,
+        disc_total: detail.media.len() as u32,
+    };
 
     // Read settings at download time so editing the user config takes effect
     // on the next album without a restart.
-    let audio = Settings::load_or_default().download.audio_format();
+    let settings = Settings::load_or_default();
+    let audio = settings.download.audio_format();
+    let lyrics_enabled = settings.lyrics.enabled;
 
     emit(
         &app,
@@ -324,9 +435,10 @@ pub async fn download_release(
             &release_id,
             &album_artist,
             &album_title,
-            year.as_deref(),
+            &tags,
             &tracks,
             audio,
+            lyrics_enabled,
         )
     })
     .await
@@ -335,16 +447,23 @@ pub async fn download_release(
     join
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_blocking(
     app: &AppHandle,
     release_id: &str,
     album_artist: &str,
     album_title: &str,
-    year: Option<&str>,
+    tags: &AlbumTags,
     tracks: &[PlannedTrack],
     audio: AudioFormat,
+    lyrics_enabled: bool,
 ) -> Result<DownloadSummary, String> {
     let tools = Tools::require()?;
+    let lyrics_client = if lyrics_enabled {
+        lyrics::client()
+    } else {
+        None
+    };
 
     let dest_dir = music_root()
         .join(sanitize_component(album_artist))
@@ -392,15 +511,36 @@ fn run_blocking(
             continue;
         }
 
+        let track_lyrics = match &lyrics_client {
+            Some(client) => {
+                emit(
+                    app,
+                    "lyrics",
+                    index,
+                    total,
+                    format!("Finding lyrics — {}", track.title),
+                );
+                lyrics::fetch(
+                    client,
+                    &track.artist,
+                    &track.title,
+                    Some(album_title),
+                    track.length_ms.map(|ms| (u64::from(ms) + 500) / 1000),
+                )
+            }
+            None => None,
+        };
+
         match download_one(
             &tools,
             track,
             album_artist,
             album_title,
-            year,
+            tags,
             &dest_dir,
             &dest,
             cover.as_deref(),
+            track_lyrics.as_ref(),
             audio,
         ) {
             Ok(()) => {
@@ -410,7 +550,15 @@ fn run_blocking(
                     "track-done",
                     index + 1,
                     total,
-                    format!("Saved {}", file_name),
+                    format!(
+                        "Saved {}{}",
+                        file_name,
+                        if track_lyrics.is_some() {
+                            " (with lyrics)"
+                        } else {
+                            ""
+                        }
+                    ),
                 );
             }
             Err(err) => {
@@ -485,10 +633,11 @@ fn download_one(
     track: &PlannedTrack,
     album_artist: &str,
     album_title: &str,
-    year: Option<&str>,
+    tags: &AlbumTags,
     work_dir: &Path,
     dest: &Path,
     cover: Option<&Path>,
+    lyrics: Option<&Lyrics>,
     audio: AudioFormat,
 ) -> Result<(), String> {
     // Per-track scratch space so stale files can never be reused.
@@ -593,22 +742,161 @@ fn download_one(
         cmd.arg("-id3v2_version").arg("3");
     }
 
-    cmd.arg("-metadata")
-        .arg(format!("title={}", track.title))
-        .arg("-metadata")
-        .arg(format!("artist={}", track.artist))
-        .arg("-metadata")
-        .arg(format!("album={}", album_title))
-        .arg("-metadata")
-        .arg(format!("album_artist={}", album_artist))
-        .arg("-metadata")
-        .arg(format!("track={}", track.number))
-        .arg("-metadata")
-        .arg(format!("disc={}", track.disc));
+    // Basic fields ffmpeg writes reliably in every container. If the extra
+    // lofty pass below ever fails, the file still carries usable core tags.
+    add_tag(&mut cmd, audio, "title", Some(&track.title));
+    add_tag(&mut cmd, audio, "artist", Some(&track.artist));
+    add_tag(&mut cmd, audio, "album", Some(album_title));
+    add_tag(&mut cmd, audio, "album_artist", Some(album_artist));
 
-    if let Some(year) = year {
-        cmd.arg("-metadata").arg(format!("date={}", year));
+    // MP3/MP4 want `track=3/12`; Vorbis/FLAC use a separate total field.
+    if audio.uses_combined_numbers() {
+        add_tag(
+            &mut cmd,
+            audio,
+            "track",
+            Some(&format!("{}/{}", track.number, tags.track_total)),
+        );
+        add_tag(
+            &mut cmd,
+            audio,
+            "disc",
+            Some(&format!("{}/{}", track.disc, tags.disc_total)),
+        );
+    } else {
+        add_tag(&mut cmd, audio, "track", Some(&track.number.to_string()));
+        add_tag(
+            &mut cmd,
+            audio,
+            "tracktotal",
+            Some(&tags.track_total.to_string()),
+        );
+        add_tag(&mut cmd, audio, "disc", Some(&track.disc.to_string()));
+        add_tag(
+            &mut cmd,
+            audio,
+            "disctotal",
+            Some(&tags.disc_total.to_string()),
+        );
     }
+
+    add_tag(&mut cmd, audio, "date", tags.date.as_deref());
+    add_tag(&mut cmd, audio, "genre", tags.genre.as_deref());
+
+    if audio.uses_vorbis_comments() {
+        // Vorbis comments are the one container where ffmpeg writes every
+        // canonical key correctly, including timed lyrics.
+        add_tag(
+            &mut cmd,
+            audio,
+            "albumartistsort",
+            tags.album_artist_sort.as_deref(),
+        );
+        add_tag(&mut cmd, audio, "artistsort", track.artist_sort.as_deref());
+        add_tag(
+            &mut cmd,
+            audio,
+            "originaldate",
+            tags.original_date.as_deref(),
+        );
+        add_tag(
+            &mut cmd,
+            audio,
+            "originalyear",
+            tags.original_date
+                .as_deref()
+                .and_then(|date| date.get(0..4)),
+        );
+        add_tag(&mut cmd, audio, "label", tags.label.as_deref());
+        add_tag(
+            &mut cmd,
+            audio,
+            "catalognumber",
+            tags.catalog_number.as_deref(),
+        );
+        add_tag(&mut cmd, audio, "barcode", tags.barcode.as_deref());
+        add_tag(&mut cmd, audio, "asin", tags.asin.as_deref());
+        add_tag(&mut cmd, audio, "script", tags.script.as_deref());
+        add_tag(&mut cmd, audio, "releasecountry", tags.country.as_deref());
+        add_tag(&mut cmd, audio, "releasetype", tags.release_type.as_deref());
+        add_tag(
+            &mut cmd,
+            audio,
+            "releasestatus",
+            tags.release_status.as_deref(),
+        );
+        add_tag(&mut cmd, audio, "language", tags.language.as_deref());
+        add_tag(&mut cmd, audio, "media", track.media_format.as_deref());
+
+        // MusicBrainz identifiers, so players and taggers can match the files
+        // back to the exact release, recording and track.
+        add_tag(
+            &mut cmd,
+            audio,
+            "musicbrainz_albumid",
+            Some(&tags.release_id),
+        );
+        add_tag(
+            &mut cmd,
+            audio,
+            "musicbrainz_releasegroupid",
+            tags.release_group_id.as_deref(),
+        );
+        add_tag(
+            &mut cmd,
+            audio,
+            "musicbrainz_albumartistid",
+            tags.album_artist_id.as_deref(),
+        );
+        add_tag(
+            &mut cmd,
+            audio,
+            "musicbrainz_artistid",
+            track.artist_id.as_deref(),
+        );
+        add_tag(
+            &mut cmd,
+            audio,
+            "musicbrainz_trackid",
+            track.recording_id.as_deref(),
+        );
+        add_tag(
+            &mut cmd,
+            audio,
+            "musicbrainz_releasetrackid",
+            track.track_id.as_deref(),
+        );
+        add_tag(&mut cmd, audio, "isrc", track.isrc.as_deref());
+
+        // Lyrics: unsynchronised text in LYRICS (players show it directly),
+        // timed LRC in SYNCHRONISEDLYRICS. When only timed text exists it also
+        // goes into LYRICS so plain-text readers still have something to show.
+        if let Some(lyrics) = lyrics {
+            add_tag(
+                &mut cmd,
+                audio,
+                "lyrics",
+                lyrics.plain.as_deref().or(lyrics.synced.as_deref()),
+            );
+            add_tag(
+                &mut cmd,
+                audio,
+                "synchronisedlyrics",
+                lyrics.synced.as_deref(),
+            );
+        }
+    } else if audio == AudioFormat::Mp3 {
+        // Lofty has no mapping for these two, so let ffmpeg write them as the
+        // standard `TXXX` descriptions Picard and beets understand.
+        add_tag(&mut cmd, audio, "ASIN", tags.asin.as_deref());
+        add_tag(
+            &mut cmd,
+            audio,
+            "MusicBrainz Album Status",
+            tags.release_status.as_deref(),
+        );
+    }
+
     if embedded_cover.is_some() {
         cmd.arg("-metadata:s:v")
             .arg("title=Album cover")
@@ -621,11 +909,19 @@ fn download_one(
     let _ = std::fs::remove_dir_all(&scratch);
 
     match tag_output {
-        Ok(out) if out.status.success() && staging.is_file() => std::fs::rename(&staging, dest)
-            .map_err(|e| {
+        Ok(out) if out.status.success() && staging.is_file() => {
+            std::fs::rename(&staging, dest).map_err(|e| {
                 let _ = std::fs::remove_file(&staging);
                 format!("could not move file into place: {e}")
-            }),
+            })?;
+            if !audio.uses_vorbis_comments() {
+                // MP3/MP4 need lofty for standard MusicBrainz keys and, on
+                // MP3, a real USLT frame. The audio is already safe on disk,
+                // so a metadata failure must not discard the track.
+                let _ = write_file_tags(dest, audio, track, tags, lyrics);
+            }
+            Ok(())
+        }
         Ok(out) => {
             let _ = std::fs::remove_file(&staging);
             let msg = tail(&out.stderr, 240);
@@ -640,6 +936,132 @@ fn download_one(
             Err(format!("could not run ffmpeg: {e}"))
         }
     }
+}
+
+/// Add the MusicBrainz fields ffmpeg drops (MP4) or writes under non-standard
+/// names (MP3), plus a real `USLT` frame for MP3 lyrics.
+///
+/// ffmpeg already wrote the basic tags and the embedded cover, so this only
+/// adds the extra keys and preserves everything that is already there.
+fn write_file_tags(
+    path: &Path,
+    audio: AudioFormat,
+    track: &PlannedTrack,
+    tags: &AlbumTags,
+    lyrics: Option<&Lyrics>,
+) -> Result<(), String> {
+    use lofty::config::WriteOptions;
+    use lofty::prelude::{ItemKey, TagExt, TaggedFileExt};
+    use lofty::tag::Tag;
+
+    fn put(tag: &mut Tag, key: ItemKey, value: Option<&str>) {
+        if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+            tag.insert_text(key, value.to_string());
+        }
+    }
+
+    let mut file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let tag = file
+        .primary_tag_mut()
+        .ok_or_else(|| "file has no tag to update".to_string())?;
+
+    put(
+        tag,
+        ItemKey::AlbumArtistSortOrder,
+        tags.album_artist_sort.as_deref(),
+    );
+    put(
+        tag,
+        ItemKey::TrackArtistSortOrder,
+        track.artist_sort.as_deref(),
+    );
+    put(
+        tag,
+        ItemKey::OriginalReleaseDate,
+        tags.original_date.as_deref(),
+    );
+    put(tag, ItemKey::Label, tags.label.as_deref());
+    put(tag, ItemKey::CatalogNumber, tags.catalog_number.as_deref());
+    put(tag, ItemKey::Barcode, tags.barcode.as_deref());
+    put(tag, ItemKey::Script, tags.script.as_deref());
+    put(tag, ItemKey::Language, tags.language.as_deref());
+    put(tag, ItemKey::ReleaseCountry, tags.country.as_deref());
+    put(
+        tag,
+        ItemKey::MusicBrainzReleaseType,
+        tags.release_type.as_deref(),
+    );
+    put(
+        tag,
+        ItemKey::OriginalMediaType,
+        track.media_format.as_deref(),
+    );
+
+    put(tag, ItemKey::MusicBrainzReleaseId, Some(&tags.release_id));
+    put(
+        tag,
+        ItemKey::MusicBrainzReleaseGroupId,
+        tags.release_group_id.as_deref(),
+    );
+    put(
+        tag,
+        ItemKey::MusicBrainzReleaseArtistId,
+        tags.album_artist_id.as_deref(),
+    );
+    put(
+        tag,
+        ItemKey::MusicBrainzArtistId,
+        track.artist_id.as_deref(),
+    );
+    put(
+        tag,
+        ItemKey::MusicBrainzRecordingId,
+        track.recording_id.as_deref(),
+    );
+    put(tag, ItemKey::MusicBrainzTrackId, track.track_id.as_deref());
+    put(tag, ItemKey::Isrc, track.isrc.as_deref());
+
+    if let Some(lyrics) = lyrics {
+        put(
+            tag,
+            ItemKey::UnsyncLyrics,
+            lyrics.plain.as_deref().or(lyrics.synced.as_deref()),
+        );
+    }
+
+    let options = if audio == AudioFormat::Mp3 {
+        WriteOptions::new().use_id3v23(true)
+    } else {
+        WriteOptions::new()
+    };
+
+    // `lofty` has no ItemKey for these two Picard fields, but MP4 stores them
+    // as freeform `----:com.apple.iTunes:*` atoms. Rebuild the tag as an
+    // `Ilst`, add them, and save that, so the file keeps the standard layout
+    // instead of ffmpeg's non-standard numeric-atom fallback.
+    if matches!(
+        audio,
+        AudioFormat::M4a | AudioFormat::Aac | AudioFormat::Alac
+    ) {
+        use lofty::mp4::{Atom, AtomData, AtomIdent, Ilst};
+        let mut ilst: Ilst = tag.clone().into();
+        let mut put_freeform = |name: &str, value: Option<&str>| {
+            if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+                ilst.insert(Atom::new(
+                    AtomIdent::Freeform {
+                        mean: std::borrow::Cow::Borrowed("com.apple.iTunes"),
+                        name: std::borrow::Cow::Owned(name.to_string()),
+                    },
+                    AtomData::UTF8(value.to_string()),
+                ));
+            }
+        };
+        put_freeform("MusicBrainz Album Status", tags.release_status.as_deref());
+        put_freeform("ASIN", tags.asin.as_deref());
+        return ilst.save_to_path(path, options).map_err(|e| e.to_string());
+    }
+
+    tag.save_to_path(path, options).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

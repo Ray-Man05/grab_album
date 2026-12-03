@@ -31,7 +31,8 @@ src/frontend/        index.html, style.css, main.js
 src-tauri/src/
   main.rs            Tauri commands, window controls, app setup
   musicbrainz.rs     search, release details, dedupe, cache, throttling
-  download.rs        pipeline: lookup → plan → tracks → tags/cover
+  download.rs        pipeline: lookup → plan → tracks → tags/cover/lyrics
+  lyrics.rs          LRCLIB client for plain and timed lyrics
   config.rs          embedded defaults + user overrides + clamping
 src-tauri/config.toml  tunable defaults
 ```
@@ -45,6 +46,14 @@ src-tauri/config.toml  tunable defaults
 - `artwork` — front cover from the Cover Art Archive, saved as `cover.jpg`.
   It is embedded in formats that support it (MP3, M4A, FLAC); Ogg/Opus keeps
   the folder image because ffmpeg cannot write Ogg cover art.
+- Tags — release, artist, release-group, recording and release-track MBIDs,
+  plus label, catalog number, barcode/ASIN, release country, media, script,
+  language, sort names, release type/status, genre and ISRC. MP3 and MP4 use
+  the standard MusicBrainz/Picard key names (`TXXX`/ID3 frames and
+  `----:com.apple.iTunes:*` atoms) rather than ffmpeg's fallback keys.
+- `lyrics` — LRCLIB lookup by artist, title, album and track duration (±5 s).
+  Plain text is written to `LYRICS` (MP3 `USLT`), timed LRC to
+  `SYNCHRONISEDLYRICS`. A lyrics miss never fails a track.
 - File names are `[track number]. [track name]`, e.g. `3. Commotion.opus`.
   Multi-disc releases prefix the disc (`1-03. Commotion.opus`) so tracks from
   different discs cannot collide.
@@ -89,6 +98,9 @@ at 512 kbps VBR instead of yt-dlp's 96 kbps default; other formats use their
 codec's best quality. The setting is read at the start of each download, so an
 edit applies to the next album without restarting the app.
 
+`[lyrics] enabled` (default `true`) turns the LRCLIB lookup on or off. The key
+is optional, so older user configs still load.
+
 ## UI
 
 - Dark Catppuccin-mocha palette, sky-blue accent (`#89b4fa`).
@@ -128,9 +140,12 @@ Working and verified end to end:
 - Full download with correct tags, Opus output by default, `N. Title` file
   naming, and skip-on-rerun.
 - Format override verified end to end: Opus keeps the native stream; MP3 gets
-  ID3 tags plus an embedded cover.
+  ID3 tags plus an embedded cover; M4A/FLAC carry the same metadata and lyrics.
+- Complete MusicBrainz metadata (IDs, label/catalog, country, media, type,
+  status, script/language, sort names, genre, ISRC) in every container.
+- LRCLIB lyrics: plain text and timed LRC, with no failure on a miss.
 - Autocomplete and download progress feedback.
-- 38 unit tests pass; release build succeeds.
+- 44 unit tests pass (2 ignored); release build succeeds.
 
 Not done yet:
 
@@ -138,7 +153,6 @@ Not done yet:
 - Signed installer / release pipeline.
 - macOS support.
 - In-app settings UI for the output format (currently TOML only).
-- Lyrics fetching (discussed in `findings.md`, not implemented).
 - Remote/CI setup — the repo currently has no git remote.
 
 ## Known issues
@@ -149,10 +163,12 @@ Not done yet:
   picture writer; they rely on the `cover.jpg` saved in the album folder.
 - `yt-dlp` is GPL-licensed; review obligations before redistributing it.
 - Windows requires the WebView2 runtime (normally present on modern systems).
+- ffmpeg's MP3 muxer writes lyrics as `TXXX:USLT`, so MP3 files get a real
+  `USLT` frame from a small `lofty` pass after ffmpeg finishes.
 
 ## Next steps
 
 1. Bundle `yt-dlp` and `ffmpeg` as Tauri sidecars and resolve them at runtime.
 2. Produce a signed Windows installer and smoke-test a clean machine.
 3. Add Linux packaging and verify the tool lookup paths there.
-4. Revisit lyrics support and a macOS build.
+4. Add a macOS build.

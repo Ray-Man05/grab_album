@@ -416,7 +416,7 @@ impl MusicBrainz {
         mbid: &str,
     ) -> Result<ReleaseDetail, Box<dyn std::error::Error>> {
         let url = format!(
-            "{}release/{}?inc=recordings+artist-credits+labels+media&fmt=json",
+            "{}release/{}?inc=recordings+artist-credits+labels+media+release-groups+isrcs+genres&fmt=json",
             MUSICBRAINZ_BASE, mbid
         );
 
@@ -695,6 +695,15 @@ pub(crate) struct ArtistCredit {
     name: String,
     #[serde(default)]
     joinphrase: Option<String>,
+    #[serde(default)]
+    artist: Option<ArtistRef>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub(crate) struct ArtistRef {
+    pub id: String,
+    #[serde(default, rename = "sort-name")]
+    pub sort_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -723,13 +732,66 @@ pub struct ReleaseDetail {
     pub date: Option<String>,
     pub country: Option<String>,
     #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub barcode: Option<String>,
+    #[serde(default)]
+    pub asin: Option<String>,
+    #[serde(default, rename = "release-group")]
+    pub release_group: Option<ReleaseGroup>,
+    #[serde(default, rename = "label-info")]
+    pub label_info: Vec<LabelInfo>,
+    #[serde(default, rename = "text-representation")]
+    pub text_representation: Option<TextRepresentation>,
+    #[serde(default)]
     pub media: Vec<Medium>,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct ReleaseGroup {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default, rename = "primary-type")]
+    pub primary_type: Option<String>,
+    #[serde(default, rename = "secondary-types")]
+    pub secondary_types: Vec<String>,
+    #[serde(default, rename = "first-release-date")]
+    pub first_release_date: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<Genre>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Genre {
+    pub name: String,
+    #[serde(default)]
+    pub count: u32,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct LabelInfo {
+    #[serde(default, rename = "catalog-number")]
+    pub catalog_number: Option<String>,
+    #[serde(default)]
+    pub label: Option<Label>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Label {
+    pub name: String,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct TextRepresentation {
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub script: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Medium {
     pub position: Option<u32>,
-    #[allow(dead_code)]
     pub format: Option<String>,
     /// MusicBrainz returns the tracklist under `tracks` (not `track-list`).
     #[serde(default, rename = "tracks")]
@@ -738,8 +800,12 @@ pub struct Medium {
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Track {
+    #[serde(default)]
+    pub id: Option<String>,
     pub position: u32,
     pub title: String,
+    #[serde(default)]
+    pub length: Option<u32>,
     #[serde(default, rename = "artist-credit")]
     pub artist_credit: Vec<ArtistCredit>,
     pub recording: Option<Recording>,
@@ -752,6 +818,8 @@ pub struct Recording {
     #[serde(default)]
     pub title: String,
     pub length: Option<u32>,
+    #[serde(default)]
+    pub isrcs: Vec<String>,
 }
 
 impl ReleaseDetail {
@@ -763,6 +831,11 @@ impl ReleaseDetail {
     /// Flat, ordered tracklist across all media (respects disc numbers).
     pub fn planned_tracks(&self) -> Vec<PlannedTrack> {
         let disc_count = self.media.len().max(1);
+        let album_artist_id = self
+            .artist_credit
+            .first()
+            .and_then(|credit| credit.artist.as_ref())
+            .map(|artist| artist.id.clone());
         let mut out = Vec::new();
         for (index, medium) in self.media.iter().enumerate() {
             let disc = medium.position.unwrap_or(index as u32 + 1);
@@ -772,18 +845,130 @@ impl ReleaseDetail {
                 } else {
                     join_credits(&track.artist_credit)
                 };
+                let artist_id = track
+                    .artist_credit
+                    .first()
+                    .and_then(|credit| credit.artist.as_ref())
+                    .map(|artist| artist.id.clone())
+                    .or_else(|| album_artist_id.clone());
+                let artist_sort = track
+                    .artist_credit
+                    .first()
+                    .and_then(|credit| credit.artist.as_ref())
+                    .and_then(|artist| artist.sort_name.clone())
+                    .or_else(|| self.album_artist_sort());
                 out.push(PlannedTrack {
                     disc,
                     number: track.position,
                     title: track.title.clone(),
                     artist,
+                    artist_id,
+                    artist_sort,
                     recording_id: track.recording.as_ref().map(|r| r.id.clone()),
-                    length_ms: track.recording.as_ref().and_then(|r| r.length),
+                    track_id: track.id.clone(),
+                    isrc: track
+                        .recording
+                        .as_ref()
+                        .and_then(|r| r.isrcs.first().cloned()),
+                    length_ms: track
+                        .length
+                        .or_else(|| track.recording.as_ref().and_then(|r| r.length)),
+                    media_format: medium.format.clone(),
                     multi_disc: disc_count > 1,
                 });
             }
         }
         out
+    }
+
+    /// MBID of the release's main artist, for `MUSICBRAINZ_ALBUMARTISTID`.
+    pub fn album_artist_id(&self) -> Option<String> {
+        self.artist_credit
+            .first()
+            .and_then(|credit| credit.artist.as_ref())
+            .map(|artist| artist.id.clone())
+    }
+
+    pub fn album_artist_sort(&self) -> Option<String> {
+        self.artist_credit
+            .first()
+            .and_then(|credit| credit.artist.as_ref())
+            .and_then(|artist| artist.sort_name.clone())
+    }
+
+    /// `album`, or `album; compilation` when secondary types exist.
+    pub fn release_type(&self) -> Option<String> {
+        let group = self.release_group.as_ref()?;
+        let mut parts = Vec::new();
+        if let Some(primary) = &group.primary_type {
+            parts.push(primary.to_ascii_lowercase());
+        }
+        for secondary in &group.secondary_types {
+            parts.push(secondary.to_ascii_lowercase());
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join("; "))
+        }
+    }
+
+    /// Most-voted MusicBrainz genre for the release group, if any.
+    pub fn genre(&self) -> Option<String> {
+        self.release_group
+            .as_ref()?
+            .genres
+            .iter()
+            .max_by_key(|genre| genre.count)
+            .map(|genre| genre.name.clone())
+    }
+
+    pub fn original_date(&self) -> Option<String> {
+        self.release_group
+            .as_ref()
+            .and_then(|group| group.first_release_date.clone())
+    }
+
+    pub fn script(&self) -> Option<String> {
+        self.text_representation
+            .as_ref()
+            .and_then(|text| text.script.clone())
+    }
+
+    pub fn language(&self) -> Option<String> {
+        self.text_representation
+            .as_ref()
+            .and_then(|text| text.language.clone())
+    }
+
+    /// First label name and catalogue number, joined across labels.
+    pub fn label_and_catalog(&self) -> (Option<String>, Option<String>) {
+        let labels = self
+            .label_info
+            .iter()
+            .filter_map(|info| info.label.as_ref().map(|label| label.name.clone()))
+            .collect::<Vec<_>>();
+        let catalogs = self
+            .label_info
+            .iter()
+            .filter_map(|info| info.catalog_number.clone())
+            .collect::<Vec<_>>();
+        (join_unique(labels), join_unique(catalogs))
+    }
+}
+
+fn join_unique(values: Vec<String>) -> Option<String> {
+    let mut seen = Vec::new();
+    for value in values {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() && !seen.iter().any(|existing| existing == trimmed) {
+            seen.push(trimmed.to_string());
+        }
+    }
+    if seen.is_empty() {
+        None
+    } else {
+        Some(seen.join("; "))
     }
 }
 
@@ -794,8 +979,13 @@ pub struct PlannedTrack {
     pub number: u32,
     pub title: String,
     pub artist: String,
+    pub artist_id: Option<String>,
+    pub artist_sort: Option<String>,
     pub recording_id: Option<String>,
+    pub track_id: Option<String>,
+    pub isrc: Option<String>,
     pub length_ms: Option<u32>,
+    pub media_format: Option<String>,
     pub multi_disc: bool,
 }
 
@@ -998,10 +1188,12 @@ mod tests {
             ArtistCredit {
                 name: "Jay-Z".into(),
                 joinphrase: Some(" & ".into()),
+                artist: None,
             },
             ArtistCredit {
                 name: "Kanye West".into(),
                 joinphrase: None,
+                artist: None,
             },
         ];
         assert_eq!(join_credits(&credits), "Jay-Z & Kanye West");
@@ -1304,7 +1496,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1100));
 
         let url = format!(
-            "{}release/{}?inc=recordings+artist-credits+labels+media&fmt=json",
+            "{}release/{}?inc=recordings+artist-credits+labels+media+release-groups+isrcs+genres&fmt=json",
             MUSICBRAINZ_BASE, best.id
         );
         let text = get(&url);
