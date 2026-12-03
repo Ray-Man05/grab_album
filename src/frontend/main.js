@@ -10,6 +10,8 @@
   const form = document.getElementById("album-form");
   const artistInput = document.getElementById("artist");
   const albumInput = document.getElementById("album");
+  const artistSpinner = document.getElementById("artist-spinner");
+  const albumSpinner = document.getElementById("album-spinner");
   const submitBtn = document.getElementById("submit-btn");
   const submitLabel = submitBtn.querySelector(".btn-label");
   const artistError = document.getElementById("artist-error");
@@ -220,6 +222,56 @@
     list._onPick(item.value);
   }
 
+  /** Show a spinner inside a field while its lookup is pending. */
+  function setInputBusy(input, spinner, isBusy) {
+    spinner.hidden = !isBusy;
+    input.setAttribute("aria-busy", isBusy ? "true" : "false");
+  }
+
+  /**
+   * Replace the dropdown with a non-interactive "Searching…" row. Used when
+   * there is nothing cached to show, so the wait never looks like a freeze.
+   */
+  function renderLoading(list, input, label) {
+    list.textContent = "";
+    list._items = [];
+    list._onPick = null;
+    list._highlight = -1;
+
+    const li = document.createElement("li");
+    li.className = "loading";
+    li.setAttribute("role", "status");
+
+    const spinner = document.createElement("span");
+    spinner.className = "spinner";
+    spinner.setAttribute("aria-hidden", "true");
+
+    const text = document.createElement("span");
+    text.textContent = label;
+
+    li.append(spinner, text);
+    list.appendChild(li);
+    list.hidden = false;
+    positionSuggestions(list, input);
+  }
+
+  /** A non-interactive row explaining why the dropdown is empty. */
+  function renderNotice(list, input, label) {
+    list.textContent = "";
+    list._items = [];
+    list._onPick = null;
+    list._highlight = -1;
+
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.setAttribute("role", "status");
+    li.textContent = label;
+
+    list.appendChild(li);
+    list.hidden = false;
+    positionSuggestions(list, input);
+  }
+
   function moveHighlight(list, delta) {
     const items = list._items || [];
     if (!items.length || list.hidden) return;
@@ -409,25 +461,30 @@
   let artistReq = 0;
   let albumReq = 0;
 
-  async function loadArtistSuggestions(query) {
-    const token = ++artistReq;
+  async function loadArtistSuggestions(query, token) {
     const trimmed = query.trim();
     if (normalize(trimmed).length < suggestMinChars) {
       artistList.hidden = true;
+      setInputBusy(artistInput, artistSpinner, false);
       return;
     }
 
     const cached = artistCache.get(normalize(trimmed));
     if (cached) {
+      setInputBusy(artistInput, artistSpinner, false);
       renderArtistSuggestions(cached);
       return;
     }
 
-    // Renders while the network request is still in flight.
+    // Keep local matches on screen while the fresh request runs; otherwise show
+    // the loading row so the gap is visible.
     const local = locallyKnownArtists(trimmed);
     if (local) {
       renderArtistSuggestions(local);
+    } else {
+      renderLoading(artistList, artistInput, "Searching MusicBrainz…");
     }
+    setInputBusy(artistInput, artistSpinner, true);
 
     try {
       const artists = await invoke("search_artists", { query: trimmed });
@@ -435,22 +492,34 @@
       rememberArtists(trimmed, artists);
       renderArtistSuggestions(artists);
     } catch (err) {
-      if (token === artistReq) log(`artist search failed: ${err}`);
+      if (token === artistReq) {
+        log(`artist search failed: ${err}`);
+        if (!artistList._items.length) {
+          renderNotice(
+            artistList,
+            artistInput,
+            "Couldn't reach MusicBrainz — try again"
+          );
+        }
+      }
+    } finally {
+      if (token === artistReq) setInputBusy(artistInput, artistSpinner, false);
     }
   }
 
-  async function loadAlbumSuggestions(artistHint, query) {
-    const token = ++albumReq;
+  async function loadAlbumSuggestions(artistHint, query, token) {
     const artist = (artistHint || "").trim();
     const trimmed = query.trim();
     if (normalize(trimmed).length < suggestMinChars) {
       albumList.hidden = true;
+      setInputBusy(albumInput, albumSpinner, false);
       return;
     }
 
     // Exact hit: answer from memory, no request at all.
     const exact = albumCache.get(cacheKey(artist, trimmed));
     if (exact) {
+      setInputBusy(albumInput, albumSpinner, false);
       renderAlbumSuggestions(exact.items);
       return;
     }
@@ -459,7 +528,10 @@
     const local = locallyKnownAlbums(artist, trimmed);
     if (local && local.length) {
       renderAlbumSuggestions(local);
+    } else {
+      renderLoading(albumList, albumInput, "Searching MusicBrainz…");
     }
+    setInputBusy(albumInput, albumSpinner, true);
 
     try {
       const releases = await invoke("search_albums", { artist, album: trimmed });
@@ -467,7 +539,18 @@
       rememberAlbum(artist, trimmed, releases);
       renderAlbumSuggestions(releases);
     } catch (err) {
-      if (token === albumReq) log(`album search failed: ${err}`);
+      if (token === albumReq) {
+        log(`album search failed: ${err}`);
+        if (!albumList._items.length) {
+          renderNotice(
+            albumList,
+            albumInput,
+            "Couldn't reach MusicBrainz — try again"
+          );
+        }
+      }
+    } finally {
+      if (token === albumReq) setInputBusy(albumInput, albumSpinner, false);
     }
   }
 
@@ -491,15 +574,28 @@
   artistInput.addEventListener("input", () => {
     clearErrors();
     clearTimeout(artistTimer);
+    const token = ++artistReq;
     const query = artistInput.value;
-    const known = locallyKnownArtists(query);
-    if (known && known.length) {
-      renderArtistSuggestions(known);
+    const normalized = normalize(query);
+    const cached = artistCache.get(normalized);
+    if (cached) {
+      renderArtistSuggestions(cached);
+      setInputBusy(artistInput, artistSpinner, false);
     } else {
-      artistList.hidden = true;
+      const known = locallyKnownArtists(query);
+      if (known && known.length) {
+        renderArtistSuggestions(known);
+      } else {
+        artistList.hidden = true;
+      }
+      setInputBusy(
+        artistInput,
+        artistSpinner,
+        normalized.length >= suggestMinChars
+      );
     }
     artistTimer = setTimeout(
-      () => loadArtistSuggestions(query),
+      () => loadArtistSuggestions(query, token),
       suggestDebounce
     );
   });
@@ -507,17 +603,29 @@
   albumInput.addEventListener("input", () => {
     clearErrors();
     clearTimeout(albumTimer);
+    const token = ++albumReq;
     const artist = artistInput.value;
     const album = albumInput.value;
-    // Paint from cache on the keystroke itself, not after the debounce fires.
-    const known = locallyKnownAlbums(artist, album);
-    if (known && known.length) {
-      renderAlbumSuggestions(known);
+    const cached = albumCache.get(cacheKey(artist, album));
+    if (cached) {
+      renderAlbumSuggestions(cached.items);
+      setInputBusy(albumInput, albumSpinner, false);
     } else {
-      albumList.hidden = true;
+      // Paint from cache on the keystroke itself, not after the debounce fires.
+      const known = locallyKnownAlbums(artist, album);
+      if (known && known.length) {
+        renderAlbumSuggestions(known);
+      } else {
+        albumList.hidden = true;
+      }
+      setInputBusy(
+        albumInput,
+        albumSpinner,
+        normalize(album).length >= suggestMinChars
+      );
     }
     albumTimer = setTimeout(
-      () => loadAlbumSuggestions(artist, album),
+      () => loadAlbumSuggestions(artist, album, token),
       suggestDebounce
     );
   });
