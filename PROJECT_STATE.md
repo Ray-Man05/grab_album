@@ -1,0 +1,131 @@
+# Download Album — Project State
+
+_Last updated: 2026-12-03 · v0.1.0 · default branch `master`_
+
+## What it is
+
+A small desktop app that turns an album name (plus optional artist) into a
+tagged, organized music folder:
+
+1. Look the album up on MusicBrainz and take its official tracklist.
+2. Download each track from YouTube with `yt-dlp` (`ytsearch1:`).
+3. Convert to MP3 and write ID3 tags + cover art with `ffmpeg`.
+4. Save to `Music/<Album Artist>/<Album>/`.
+
+The goal is zero setup for end users and a very simple UI with most of the
+logic in the backend.
+
+## Stack and layout
+
+| Area | Choice |
+|---|---|
+| Shell | Tauri v2 (Rust backend, WebView2 on Windows) |
+| Frontend | Plain HTML/CSS/JS, no bundler, embedded at build time |
+| HTTP | `reqwest` (blocking client + async commands) |
+| Config | TOML, compiled in with optional user override |
+| Target | Windows now; Linux planned; macOS later |
+
+```
+src/frontend/        index.html, style.css, main.js
+src-tauri/src/
+  main.rs            Tauri commands, window controls, app setup
+  musicbrainz.rs     search, release details, dedupe, cache, throttling
+  download.rs        pipeline: lookup → plan → tracks → tags/cover
+  config.rs          embedded defaults + user overrides + clamping
+src-tauri/config.toml  tunable defaults
+```
+
+## Download pipeline
+
+- `lookup` — MusicBrainz search; the first deduped result wins.
+- `plan` — release details give the ordered tracklist.
+- `track` / `skip` / `track-done` / `track-error` — per-track work.
+  Existing files are skipped, so re-running an album is cheap.
+- `artwork` — front cover from the Cover Art Archive, saved as `cover.jpg`
+  and embedded in each MP3.
+- `done` — summary with downloaded/skipped/failed counts.
+
+Progress is emitted on the `download-progress` event; per-track failures are
+collected instead of aborting the whole album. Heavy work runs on a blocking
+thread so the UI stays responsive.
+
+## MusicBrainz behavior
+
+- Official albums only (`primarytype:album AND status:official`), filtered
+  before the request.
+- Pressings collapse to one entry per release group, preferring
+  `US → GB → XW → XE`, then the earliest date, then the smallest tracklist.
+- Interactive autocomplete: 180 ms debounce, 2-character minimum, 8 s deadline,
+  3 attempts, 1 req/s throttle, 600 s response cache.
+- Stale requests are abandoned on the next keystroke.
+- On a broken IPv6 route the client falls back to an IPv4-pinned connection and
+  stays there for the rest of the session.
+
+## Configuration
+
+Defaults live in `src-tauri/config.toml` and are embedded via `include_str!`.
+A user can copy it to:
+
+- Windows: `%APPDATA%\download-album\config.toml`
+- Linux: `~/.config/download-album/config.toml`
+
+Keys missing from the user file fall back to the embedded values. Values are
+clamped to safe ranges. Settings cover fetch/show limits, score threshold,
+filters, preferred countries, debounce/min chars, cache TTL, retry/deadline,
+and network throttling.
+
+## UI
+
+- Dark Catppuccin-mocha palette, sky-blue accent (`#89b4fa`).
+- Custom title bar (decorations off), artist field narrower than album field,
+  single Download button, no page scroll.
+- Autocomplete dropdown with instant cached/prefix matches, plus an inline
+  spinner and "Searching MusicBrainz…" row while a lookup is in flight.
+- Failure feedback: "Couldn't reach MusicBrainz — try again".
+- Download state: spinner in the button and status panel, progress bar, live
+  log, and an "Open folder" action when finished.
+
+## Build, run, test
+
+```powershell
+# run from the repo root; cargo is at %USERPROFILE%\.cargo\bin
+cargo build --release --manifest-path src-tauri/Cargo.toml
+.\target\release\download-album.exe
+
+cargo test --release --manifest-path src-tauri/Cargo.toml
+```
+
+`yt-dlp` and `ffmpeg` are located via `YT_DLP_PATH` / `FFMPEG_PATH`, then
+`PATH`, then a few common install directories. The footer shows whether they
+were found. Installer builds use `cargo tauri build` (not yet exercised).
+
+## Current status
+
+Working and verified end to end:
+
+- Album search, dedupe, caching, stale-request cancellation.
+- Full download with correct tags, embedded cover, and skip-on-rerun.
+- Autocomplete and download progress feedback.
+- 31 unit tests pass; release build succeeds.
+
+Not done yet:
+
+- Bundling `yt-dlp`/`ffmpeg` as sidecars (currently a system dependency).
+- Signed installer / release pipeline.
+- macOS support.
+- Lyrics fetching (discussed in `findings.md`, not implemented).
+- Remote/CI setup — the repo currently has no git remote.
+
+## Known issues
+
+- MusicBrainz intermittently returns `503`; retries and deadlines absorb it, but
+  a cold lookup can take a few seconds.
+- `yt-dlp` is GPL-licensed; review obligations before redistributing it.
+- Windows requires the WebView2 runtime (normally present on modern systems).
+
+## Next steps
+
+1. Bundle `yt-dlp` and `ffmpeg` as Tauri sidecars and resolve them at runtime.
+2. Produce a signed Windows installer and smoke-test a clean machine.
+3. Add Linux packaging and verify the tool lookup paths there.
+4. Revisit lyrics support and a macOS build.
