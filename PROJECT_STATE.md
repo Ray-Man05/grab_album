@@ -105,6 +105,11 @@ edit applies to the next album without restarting the app.
 `[lyrics] enabled` (default `true`) turns the LRCLIB lookup on or off. The key
 is optional, so older user configs still load.
 
+`[download] cover_art` (default `true`) controls whether the Cover Art Archive
+cover is downloaded, saved as `cover.jpg` and embedded in each track. Set it to
+`false` to download audio only. The key is optional, so older configs still
+load.
+
 ## UI
 
 - Dark Catppuccin-mocha palette, sky-blue accent (`#89b4fa`).

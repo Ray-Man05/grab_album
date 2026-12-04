@@ -69,12 +69,20 @@ pub struct NetworkSettings {
 pub struct DownloadSettings {
     /// Audio codec/container name passed to yt-dlp, e.g. `opus` or `mp3`.
     pub format: String,
+    /// Fetch and embed the album cover.
+    #[serde(default = "default_true")]
+    pub cover_art: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for DownloadSettings {
     fn default() -> Self {
         Self {
             format: AudioFormat::Opus.yt_dlp_name().to_string(),
+            cover_art: true,
         }
     }
 }
@@ -402,6 +410,24 @@ mod tests {
         base.as_table_mut().unwrap().remove("download");
         let settings: Settings = base.try_into().unwrap();
         assert_eq!(settings.download.audio_format(), AudioFormat::Opus);
+        assert!(settings.download.cover_art);
+    }
+
+    #[test]
+    fn cover_art_is_optional_and_can_be_disabled() {
+        // Older user configs have a `[download]` table without `cover_art`.
+        let mut base: toml::Value = toml::from_str(EMBEDDED).unwrap();
+        base["download"].as_table_mut().unwrap().remove("cover_art");
+        let settings: Settings = base.try_into().unwrap();
+        assert!(settings.download.cover_art);
+
+        let mut base: toml::Value = toml::from_str(EMBEDDED).unwrap();
+        base["download"]
+            .as_table_mut()
+            .unwrap()
+            .insert("cover_art".into(), toml::Value::Boolean(false));
+        let settings: Settings = base.try_into().unwrap();
+        assert!(!settings.download.cover_art);
     }
 
     #[test]

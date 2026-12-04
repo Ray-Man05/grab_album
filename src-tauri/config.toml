@@ -13,6 +13,10 @@
 # output file without re-encoding. Every other format forces a transcode.
 format = "opus"
 
+# Fetch the front cover from the Cover Art Archive, save it as cover.jpg and
+# embed it in each track. Set to false to skip artwork entirely.
+cover_art = true
+
 [lyrics]
 
 # Fetch lyrics from LRCLIB (lrclib.net) and embed them in each track while

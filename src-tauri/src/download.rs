@@ -419,6 +419,7 @@ pub async fn download_release(
     let settings = Settings::load_or_default();
     let audio = settings.download.audio_format();
     let lyrics_enabled = settings.lyrics.enabled;
+    let cover_art = settings.download.cover_art;
 
     emit(
         &app,
@@ -439,6 +440,7 @@ pub async fn download_release(
             &tracks,
             audio,
             lyrics_enabled,
+            cover_art,
         )
     })
     .await
@@ -457,6 +459,7 @@ fn run_blocking(
     tracks: &[PlannedTrack],
     audio: AudioFormat,
     lyrics_enabled: bool,
+    cover_art: bool,
 ) -> Result<DownloadSummary, String> {
     let tools = Tools::require()?;
     let lyrics_client = if lyrics_enabled {
@@ -473,7 +476,11 @@ fn run_blocking(
 
     // Album art (also embedded into every track).
     let cover_path = dest_dir.join("cover.jpg");
-    let cover = fetch_cover(release_id, &cover_path);
+    let cover = if cover_art {
+        fetch_cover(release_id, &cover_path)
+    } else {
+        None
+    };
     if cover.is_some() {
         emit(app, "artwork", 0, tracks.len(), "Saved album artwork");
     }
