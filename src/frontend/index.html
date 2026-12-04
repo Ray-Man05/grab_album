@@ -11,17 +11,7 @@
       <!-- Custom title bar (decorations: false) -->
       <header class="titlebar" data-tauri-drag-region>
         <div class="brand" data-tauri-drag-region>
-          <svg class="brand-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" stroke="#89b4fa" stroke-width="1.5" opacity="0.85" />
-            <circle cx="12" cy="12" r="4.1" stroke="#89b4fa" stroke-width="1.1" opacity="0.5" />
-            <circle cx="12" cy="12" r="1.35" fill="#89b4fa" />
-            <path
-              d="M12 3.2a8.8 8.8 0 0 1 8.8 8.8"
-              stroke="#b4befe"
-              stroke-width="1.5"
-              stroke-linecap="round"
-            />
-          </svg>
+          <span class="brand-mark" aria-hidden="true"></span>
           <span class="brand-name" data-tauri-drag-region>Download Album</span>
         </div>
 
@@ -50,31 +40,7 @@
       </header>
 
       <main class="main">
-        <section class="hero">
-          <span class="eyebrow">
-            <span class="eyebrow-mark" aria-hidden="true"></span>
-            MusicBrainz verified tracklists
-          </span>
-          <h1>Download <span class="h1-accent">an album</span></h1>
-          <p class="hero-sub">
-            Enter an artist and album. Tracks are fetched from YouTube, tagged with
-            proper metadata, and filed under
-            <code>Music/&lt;Artist&gt;/&lt;Album&gt;</code>.
-          </p>
-
-          <div class="hero-art" aria-hidden="true">
-            <div class="record">
-              <span class="record-label">DA</span>
-            </div>
-            <div class="hero-art-copy">
-              <span>Side A</span>
-              <span>33⅓ RPM</span>
-              <span>Tagged</span>
-            </div>
-          </div>
-        </section>
-
-        <form id="album-form" class="card" novalidate>
+        <form id="album-form" class="form-shell" novalidate>
           <div class="fields" id="split-fields">
             <div class="field">
               <label for="artist">Artist<span class="label-hint">optional</span></label>
@@ -148,16 +114,6 @@
           </div>
 
           <button class="btn-primary" id="submit-btn" type="submit">
-            <svg class="btn-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M8 2.5v7m0 0L5.2 6.7M8 9.5l2.8-2.8M3 11.5v1a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
             <span class="btn-label">Download</span>
           </button>
 
@@ -233,7 +189,6 @@
           <span class="dot" id="env-dot"></span>
           <span id="env-text">Checking tools…</span>
         </span>
-        <span class="footer-meta">yt-dlp · ffmpeg · MusicBrainz</span>
       </footer>
     </div>
 
