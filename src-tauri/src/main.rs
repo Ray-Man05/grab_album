@@ -10,11 +10,13 @@ mod config;
 mod download;
 mod lyrics;
 mod musicbrainz;
+mod tools;
 
 use config::{Settings, UiSettings};
 
-use download::{DownloadSummary, ToolStatus};
+use download::DownloadSummary;
 use musicbrainz::{ArtistSuggestion, MusicBrainz, ReleaseMetadata, ReleaseSuggestion};
+use tools::ToolStatus;
 
 /// Managed MusicBrainz client state.
 struct MbState(Mutex<MusicBrainz>);
@@ -159,7 +161,94 @@ async fn download_album_combined(
 /// Report whether yt-dlp/ffmpeg were found, for the UI status line.
 #[command]
 fn check_environment() -> ToolStatus {
-    download::Tools::locate()
+    tools::Tools::locate()
+}
+
+/// Install anything missing and keep the managed yt-dlp current. Called once
+/// at startup; it runs on a worker thread because a first run may download
+/// ffmpeg.
+#[command]
+async fn prepare_tools(app: AppHandle) -> Result<ToolStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || tools::prepare(&app))
+        .await
+        .map_err(|e| format!("tool setup crashed: {e}"))
+}
+
+/// Force a yt-dlp update (the Settings button, and the retry path after a
+/// failed download).
+#[command]
+async fn update_yt_dlp(app: AppHandle) -> Result<ToolStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ToolStatus, String> {
+        tools::update_yt_dlp(&app)?;
+        Ok(tools::Tools::locate())
+    })
+    .await
+    .map_err(|e| format!("yt-dlp update crashed: {e}"))?
+}
+
+/// Details about a newer app release, if one is published.
+#[derive(serde::Serialize)]
+struct AppUpdateInfo {
+    available: bool,
+    current_version: String,
+    version: Option<String>,
+    notes: Option<String>,
+}
+
+/// Current app version, shown in the settings panel.
+#[command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Ask the updater endpoint whether a newer signed release exists.
+#[command]
+async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let current_version = app.package_info().version.to_string();
+    let update = app
+        .updater()
+        .map_err(|e| format!("updater unavailable: {e}"))?
+        .check()
+        .await
+        .map_err(|e| format!("could not check for updates: {e}"))?;
+
+    Ok(match update {
+        Some(update) => AppUpdateInfo {
+            available: true,
+            current_version,
+            version: Some(update.version.clone()),
+            notes: update.body.clone(),
+        },
+        None => AppUpdateInfo {
+            available: false,
+            current_version,
+            version: None,
+            notes: None,
+        },
+    })
+}
+
+/// Download and install the pending update, then relaunch the app.
+#[command]
+async fn install_app_update(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let update = app
+        .updater()
+        .map_err(|e| format!("updater unavailable: {e}"))?
+        .check()
+        .await
+        .map_err(|e| format!("could not check for updates: {e}"))?
+        .ok_or_else(|| "No update is available.".to_string())?;
+
+    update
+        .download_and_install(|_chunk, _total| {}, || {})
+        .await
+        .map_err(|e| format!("could not install the update: {e}"))?;
+
+    app.restart()
 }
 
 /// Reveal a downloaded album folder in the system file manager.
@@ -219,9 +308,15 @@ fn close_window(window: tauri::Window) {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(MbState(Mutex::new(MusicBrainz::default())))
         .invoke_handler(tauri::generate_handler![
             check_environment,
+            prepare_tools,
+            update_yt_dlp,
+            app_version,
+            check_app_update,
+            install_app_update,
             open_folder,
             download_album,
             download_album_release,

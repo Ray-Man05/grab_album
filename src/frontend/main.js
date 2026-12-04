@@ -32,6 +32,12 @@
   const openFolderBtn = document.getElementById("open-folder");
   const envDot = document.getElementById("env-dot");
   const envText = document.getElementById("env-text");
+  const titlebarUpdate = document.getElementById("titlebar-update");
+  const titlebarUpdateText = document.getElementById("titlebar-update-text");
+  const updateYtdlpBtn = document.getElementById("update-ytdlp");
+  const checkUpdateBtn = document.getElementById("check-update");
+  const toolsVersion = document.getElementById("tools-version");
+  const updateNote = document.getElementById("update-note");
 
   // -------------------------------------------------------------------------
   // Tauri bridge
@@ -931,6 +937,103 @@
   }
 
   // -------------------------------------------------------------------------
+  // Tools and app updates
+  // -------------------------------------------------------------------------
+  let toolsReady = false;
+  let pendingUpdate = null;
+
+  function setUpdateNote(text, tone = "") {
+    updateNote.hidden = !text;
+    updateNote.textContent = text || "";
+    updateNote.title = "";
+    updateNote.className = `tools-note${tone ? ` ${tone}` : ""}`;
+  }
+
+  async function loadAppVersion() {
+    try {
+      const version = await invoke("app_version");
+      toolsVersion.textContent = `v${version}`;
+    } catch {
+      toolsVersion.textContent = "";
+    }
+  }
+
+  async function checkForUpdates({ manual = false } = {}) {
+    if (manual) {
+      checkUpdateBtn.disabled = true;
+      setUpdateNote("Checking for updates…");
+    }
+    try {
+      const info = await invoke("check_app_update");
+      pendingUpdate = info.available ? info : null;
+      if (info.available) {
+        titlebarUpdate.hidden = false;
+        titlebarUpdateText.textContent = `Update to v${info.version}`;
+        setUpdateNote(`v${info.version} is available.`, "ok");
+        updateNote.title = info.notes || "";
+        if (manual) log(`App update available: v${info.version}`);
+      } else {
+        titlebarUpdate.hidden = true;
+        setUpdateNote(`You're on the latest version (v${info.current_version}).`, "ok");
+        if (manual) log("The app is up to date.");
+      }
+    } catch (err) {
+      // Silent at boot: dev builds and offline machines are not errors worth
+      // interrupting the user for. The manual button explains what happened.
+      if (manual) {
+        setUpdateNote(String(err), "warn");
+        log(`Update check failed: ${err}`);
+      }
+    } finally {
+      checkUpdateBtn.disabled = false;
+    }
+  }
+
+  async function installUpdate() {
+    if (!pendingUpdate) {
+      checkForUpdates({ manual: true });
+      return;
+    }
+    titlebarUpdate.disabled = true;
+    checkUpdateBtn.disabled = true;
+    showStatus(true);
+    setStatus(`Installing v${pendingUpdate.version}…`, { progress: 4 });
+    log(`Installing app update v${pendingUpdate.version}…`);
+    try {
+      await invoke("install_app_update");
+      // The app relaunches, so this normally never resolves.
+    } catch (err) {
+      titlebarUpdate.disabled = false;
+      checkUpdateBtn.disabled = false;
+      setStatus(`Update failed: ${err}`, { progress: 0, error: true });
+      log(`ERROR: ${err}`);
+    }
+  }
+
+  async function updateYtDlp() {
+    const label = updateYtdlpBtn.textContent;
+    updateYtdlpBtn.disabled = true;
+    updateYtdlpBtn.textContent = "Updating…";
+    setUpdateNote("Updating yt-dlp…");
+    log("Updating yt-dlp…");
+    try {
+      const status = await invoke("update_yt_dlp");
+      applyEnvStatus(status);
+      setUpdateNote("yt-dlp is up to date.", "ok");
+    } catch (err) {
+      setUpdateNote(String(err), "warn");
+      log(`yt-dlp update failed: ${err}`);
+    } finally {
+      updateYtdlpBtn.disabled = false;
+      updateYtdlpBtn.textContent = label;
+    }
+  }
+
+  checkUpdateBtn.addEventListener("click", () => checkForUpdates({ manual: true }));
+  updateYtdlpBtn.addEventListener("click", updateYtDlp);
+  titlebarUpdate.addEventListener("click", installUpdate);
+
+  // -------------------------------------------------------------------------
   // Progress events
   // -------------------------------------------------------------------------
   const STAGE_PROGRESS = {
@@ -972,11 +1075,22 @@
     statusSpinner.hidden = !isBusy;
     unifiedToggle.disabled = isBusy;
     coverArtToggle.disabled = isBusy;
+    updateYtdlpBtn.disabled = isBusy;
+    checkUpdateBtn.disabled = isBusy;
   }
 
   async function onSubmit(event) {
     event.preventDefault();
     if (busy) return;
+    if (!toolsReady) {
+      showStatus(true);
+      setStatus("Preparing yt-dlp and ffmpeg — try again in a moment.", {
+        progress: 0,
+        error: true,
+      });
+      log("Tools are still being prepared.");
+      return;
+    }
     clearErrors();
     artistList.hidden = true;
     albumList.hidden = true;
@@ -1077,22 +1191,36 @@
   // -------------------------------------------------------------------------
   // Boot: verify the bridge + external tools
   // -------------------------------------------------------------------------
+  function applyEnvStatus(status) {
+    const missing = [];
+    if (!status.yt_dlp) missing.push("yt-dlp");
+    if (!status.ffmpeg) missing.push("ffmpeg");
+    toolsReady = missing.length === 0;
+
+    const ytDlp = status.yt_dlp
+      ? `${status.yt_dlp}${status.yt_dlp_managed ? " (managed)" : ""}`
+      : "not found";
+    const ffmpeg = status.ffmpeg
+      ? `${status.ffmpeg}${status.ffmpeg_managed ? " (managed)" : ""}`
+      : "not found";
+    envText.title = `yt-dlp: ${ytDlp}\nffmpeg: ${ffmpeg}\nMusic: ${status.music_dir}`;
+
+    if (toolsReady) {
+      envDot.className = "dot ok";
+      envText.textContent = "Tools ready";
+    } else {
+      envDot.className = "dot warn";
+      envText.textContent = `Missing ${missing.join(" & ")}`;
+    }
+    return missing;
+  }
+
   async function checkEnvironment() {
     try {
       const status = await invoke("check_environment");
-      const missing = [];
-      if (!status.yt_dlp) missing.push("yt-dlp");
-      if (!status.ffmpeg) missing.push("ffmpeg");
-
-      if (missing.length === 0) {
-        envDot.className = "dot ok";
-        envText.textContent = "Tools ready";
-        envText.title = `yt-dlp: ${status.yt_dlp}\nffmpeg: ${status.ffmpeg}\nMusic: ${status.music_dir}`;
-      } else {
-        envDot.className = "dot warn";
-        envText.textContent = `Missing ${missing.join(" & ")}`;
-        envText.title = `Set YT_DLP_PATH / FFMPEG_PATH or install them on your PATH.\nMusic: ${status.music_dir}`;
-        log(`Warning: ${missing.join(" and ")} not found — downloads will fail.`);
+      const missing = applyEnvStatus(status);
+      if (missing.length) {
+        log(`Warning: ${missing.join(" and ")} not found — setting them up.`);
       }
     } catch (err) {
       envDot.className = "dot warn";
@@ -1101,18 +1229,52 @@
     }
   }
 
+  async function prepareTools() {
+    envDot.className = "dot";
+    envText.textContent = "Preparing tools…";
+    try {
+      const status = await invoke("prepare_tools");
+      const missing = applyEnvStatus(status);
+      if (missing.length) {
+        log(`Warning: ${missing.join(" and ")} still missing.`);
+      }
+    } catch (err) {
+      envDot.className = "dot warn";
+      envText.textContent = "Tool setup failed";
+      log(`Tool setup failed: ${err}`);
+    }
+  }
+
   async function boot() {
     try {
       const api = await bridge();
       if (api.listen) {
         await api.listen("download-progress", (event) => handleProgress(event.payload));
+        await api.listen("tools-progress", (event) => {
+          const payload = event.payload || {};
+          if (!payload.message) return;
+          log(payload.message);
+          if (payload.stage !== "done") {
+            envDot.className = "dot";
+            envText.textContent = payload.message;
+            envText.title =
+              payload.percent === null || payload.percent === undefined
+                ? payload.message
+                : `${payload.message} (${Math.round(payload.percent)}%)`;
+          }
+        });
       } else {
         log("Progress events unavailable; only the final result will be shown.");
       }
       await loadSearchConfig();
       await loadCoverArtConfig();
+      await loadAppVersion();
       applyMode(readMode(), { persist: false });
       await checkEnvironment();
+      // Tool setup can download ffmpeg on a first run, so it never blocks the
+      // UI. The footer reports progress; the Download button waits for it.
+      void prepareTools();
+      window.setTimeout(() => checkForUpdates(), 2500);
     } catch (err) {
       envDot.className = "dot warn";
       envText.textContent = "Backend unavailable";

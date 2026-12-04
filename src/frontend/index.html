@@ -26,6 +26,11 @@
 
         <div class="titlebar-spacer" data-tauri-drag-region></div>
 
+        <button class="titlebar-update" id="titlebar-update" type="button" hidden>
+          <span class="titlebar-update-dot" aria-hidden="true"></span>
+          <span id="titlebar-update-text">Update available</span>
+        </button>
+
         <div class="window-controls">
           <button class="win-btn" data-action="minimize" aria-label="Minimize" title="Minimize">
             <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6h7" /></svg>
@@ -165,6 +170,22 @@
                 <input class="toggle-input" id="cover-art-toggle" type="checkbox" />
                 <span class="toggle-switch" aria-hidden="true"></span>
               </label>
+
+              <div class="tools-block">
+                <div class="tools-block-head">
+                  <span class="toggle-title">Tools &amp; updates</span>
+                  <span class="tools-version" id="tools-version"></span>
+                </div>
+                <div class="tools-actions">
+                  <button class="btn-ghost btn-small" id="update-ytdlp" type="button">
+                    Update yt-dlp
+                  </button>
+                  <button class="btn-ghost btn-small" id="check-update" type="button">
+                    Check for updates
+                  </button>
+                </div>
+                <p class="tools-note" id="update-note" hidden></p>
+              </div>
             </div>
           </details>
         </form>

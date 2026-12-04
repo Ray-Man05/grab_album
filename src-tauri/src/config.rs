@@ -20,6 +20,30 @@ pub struct Settings {
     /// Optional so older user configs without a `[lyrics]` table keep working.
     #[serde(default)]
     pub lyrics: LyricsSettings,
+    /// Optional so older user configs without a `[tools]` table keep working.
+    #[serde(default)]
+    pub tools: ToolsSettings,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ToolsSettings {
+    /// Keep the app-managed `yt-dlp` current at startup.
+    pub auto_update: bool,
+    /// Download ffmpeg when it is not found on the system.
+    pub auto_install_ffmpeg: bool,
+    /// Hours between automatic yt-dlp checks.
+    pub update_interval_hours: u64,
+}
+
+impl Default for ToolsSettings {
+    fn default() -> Self {
+        Self {
+            auto_update: true,
+            auto_install_ffmpeg: true,
+            update_interval_hours: 24,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -256,6 +280,8 @@ impl Settings {
         n.max_attempts = n.max_attempts.clamp(1, 10);
 
         self.download.format = self.download.audio_format().yt_dlp_name().to_string();
+
+        self.tools.update_interval_hours = self.tools.update_interval_hours.clamp(1, 720);
         self
     }
 }
@@ -348,6 +374,28 @@ mod tests {
         assert!(settings.network.min_interval_ms >= 1_000);
         assert_eq!(settings.download.format, "opus");
         assert!(settings.lyrics.enabled);
+        assert!(settings.tools.auto_update);
+        assert!(settings.tools.auto_install_ffmpeg);
+        assert_eq!(settings.tools.update_interval_hours, 24);
+    }
+
+    #[test]
+    fn missing_tools_table_uses_auto_setup_defaults() {
+        let mut base: toml::Value = toml::from_str(EMBEDDED).unwrap();
+        base.as_table_mut().unwrap().remove("tools");
+        let settings: Settings = base.try_into().unwrap();
+        assert!(settings.tools.auto_update);
+        assert!(settings.tools.auto_install_ffmpeg);
+        assert_eq!(settings.tools.update_interval_hours, 24);
+    }
+
+    #[test]
+    fn tool_update_interval_is_clamped() {
+        let mut settings: Settings = toml::from_str(EMBEDDED).unwrap();
+        settings.tools.update_interval_hours = 0;
+        assert_eq!(settings.clone().sanitized().tools.update_interval_hours, 1);
+        settings.tools.update_interval_hours = 100_000;
+        assert_eq!(settings.sanitized().tools.update_interval_hours, 720);
     }
 
     #[test]
