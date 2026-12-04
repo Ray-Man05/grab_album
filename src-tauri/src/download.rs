@@ -339,6 +339,7 @@ pub async fn download(
     mb: MusicBrainz,
     artist: String,
     album: String,
+    cover_art: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     emit(&app, "lookup", 0, 0, "Searching MusicBrainz…");
 
@@ -354,7 +355,7 @@ pub async fn download(
         )
     })?;
 
-    download_release(app, mb, best.id).await
+    download_release(app, mb, best.id, cover_art).await
 }
 
 /// Download a release the caller has already chosen (an autocomplete pick, or
@@ -363,6 +364,7 @@ pub async fn download_release(
     app: AppHandle,
     mb: MusicBrainz,
     mbid: String,
+    cover_art: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     let detail = mb
         .get_release(&mbid)
@@ -419,7 +421,7 @@ pub async fn download_release(
     let settings = Settings::load_or_default();
     let audio = settings.download.audio_format();
     let lyrics_enabled = settings.lyrics.enabled;
-    let cover_art = settings.download.cover_art;
+    let cover_art = cover_art.unwrap_or(settings.download.cover_art);
 
     emit(
         &app,

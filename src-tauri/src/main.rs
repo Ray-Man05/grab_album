@@ -11,7 +11,7 @@ mod download;
 mod lyrics;
 mod musicbrainz;
 
-use config::UiSettings;
+use config::{Settings, UiSettings};
 
 use download::{DownloadSummary, ToolStatus};
 use musicbrainz::{ArtistSuggestion, MusicBrainz, ReleaseMetadata, ReleaseSuggestion};
@@ -24,6 +24,21 @@ struct MbState(Mutex<MusicBrainz>);
 fn client(state: &State<'_, MbState>) -> Result<MusicBrainz, String> {
     let guard = state.0.lock().map_err(|e| e.to_string())?;
     Ok(guard.clone())
+}
+
+/// Download-related defaults the frontend needs for its settings UI.
+#[derive(serde::Serialize)]
+struct DownloadConfig {
+    cover_art: bool,
+}
+
+/// Default cover-art choice from the config file.
+#[command]
+fn download_config() -> DownloadConfig {
+    let settings = Settings::load_or_default();
+    DownloadConfig {
+        cover_art: settings.download.cover_art,
+    }
 }
 
 /// Autocomplete suggestions for albums as the user types.
@@ -91,6 +106,7 @@ async fn download_album(
     state: State<'_, MbState>,
     artist: String,
     album: String,
+    cover_art: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     let artist = artist.trim().to_string();
     let album = album.trim().to_string();
@@ -98,7 +114,7 @@ async fn download_album(
         return Err("Please enter both an artist and an album.".into());
     }
     let mb = client(&state)?;
-    download::download(app, mb, artist, album).await
+    download::download(app, mb, artist, album, cover_art).await
 }
 
 /// Download a release the UI already picked from the unified dropdown.
@@ -107,13 +123,14 @@ async fn download_album_release(
     app: AppHandle,
     state: State<'_, MbState>,
     mbid: String,
+    cover_art: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     let mbid = mbid.trim().to_string();
     if mbid.is_empty() {
         return Err("No release selected.".into());
     }
     let mb = client(&state)?;
-    download::download_release(app, mb, mbid).await
+    download::download_release(app, mb, mbid, cover_art).await
 }
 
 /// Resolve a free-text artist/album query, then download the best match.
@@ -122,6 +139,7 @@ async fn download_album_combined(
     app: AppHandle,
     state: State<'_, MbState>,
     query: String,
+    cover_art: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     let query = query.trim().to_string();
     if query.is_empty() {
@@ -135,7 +153,7 @@ async fn download_album_combined(
         .into_iter()
         .next()
         .ok_or_else(|| format!("No release found on MusicBrainz for \"{query}\"."))?;
-    download::download_release(app, mb, best.id).await
+    download::download_release(app, mb, best.id, cover_art).await
 }
 
 /// Report whether yt-dlp/ffmpeg were found, for the UI status line.
@@ -212,6 +230,7 @@ fn main() {
             search_albums_combined,
             search_artists,
             search_config,
+            download_config,
             get_release_metadata,
             minimize_window,
             toggle_maximize_window,

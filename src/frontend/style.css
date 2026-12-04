@@ -304,6 +304,12 @@ h1 {
   cursor: pointer;
 }
 
+.toggle-row + .toggle-row {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--surface-0);
+}
+
 .toggle-copy {
   display: flex;
   flex-direction: column;

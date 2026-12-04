@@ -17,6 +17,7 @@
   const splitFields = document.getElementById("split-fields");
   const queryField = document.getElementById("query-field");
   const unifiedToggle = document.getElementById("unified-toggle");
+  const coverArtToggle = document.getElementById("cover-art-toggle");
   const submitBtn = document.getElementById("submit-btn");
   const submitLabel = submitBtn.querySelector(".btn-label");
   const artistError = document.getElementById("artist-error");
@@ -885,6 +886,51 @@
   });
 
   // -------------------------------------------------------------------------
+  // Cover art (persisted across launches; backend config is the default)
+  // -------------------------------------------------------------------------
+  const COVER_KEY = "download-album.cover-art";
+  let coverArt = true;
+
+  function storedCoverArt() {
+    try {
+      const value = localStorage.getItem(COVER_KEY);
+      return value === null ? null : value === "true";
+    } catch {
+      return null;
+    }
+  }
+
+  function setCoverArt(enabled, { persist = true } = {}) {
+    coverArt = enabled;
+    coverArtToggle.checked = enabled;
+    if (persist) {
+      try {
+        localStorage.setItem(COVER_KEY, enabled ? "true" : "false");
+      } catch {
+        // Private/locked storage: the toggle still works for this session.
+      }
+    }
+  }
+
+  coverArtToggle.addEventListener("change", () => {
+    setCoverArt(coverArtToggle.checked);
+  });
+
+  async function loadCoverArtConfig() {
+    const stored = storedCoverArt();
+    if (stored !== null) {
+      setCoverArt(stored, { persist: false });
+      return;
+    }
+    try {
+      const config = await invoke("download_config");
+      setCoverArt(Boolean(config.cover_art), { persist: false });
+    } catch (err) {
+      log(`download settings unavailable, using defaults: ${err}`);
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // Progress events
   // -------------------------------------------------------------------------
   const STAGE_PROGRESS = {
@@ -925,6 +971,7 @@
     submitLabel.textContent = isBusy ? "Downloading…" : "Download";
     statusSpinner.hidden = !isBusy;
     unifiedToggle.disabled = isBusy;
+    coverArtToggle.disabled = isBusy;
   }
 
   async function onSubmit(event) {
@@ -966,12 +1013,13 @@
         if (selectedRelease && normalize(query) === normalize(selectedLabel)) {
           summary = await invoke("download_album_release", {
             mbid: selectedRelease.id,
+            coverArt,
           });
         } else {
-          summary = await invoke("download_album_combined", { query });
+          summary = await invoke("download_album_combined", { query, coverArt });
         }
       } else {
-        summary = await invoke("download_album", { artist, album });
+        summary = await invoke("download_album", { artist, album, coverArt });
       }
       lastDestination = summary.destination || "";
       const failed = Array.isArray(summary.failed) ? summary.failed : [];
@@ -1062,6 +1110,7 @@
         log("Progress events unavailable; only the final result will be shown.");
       }
       await loadSearchConfig();
+      await loadCoverArtConfig();
       applyMode(readMode(), { persist: false });
       await checkEnvironment();
     } catch (err) {

@@ -117,7 +117,9 @@ load.
   single Download button, no page scroll.
 - Optional unified mode: one field searches artist and album together. A toggle
   in the collapsible Settings section switches between layouts and the choice
-  is stored in `localStorage`, so it survives relaunches.
+  is stored in `localStorage`, so it survives relaunches. A second toggle in
+  the same panel turns cover-art downloading on or off (stored the same way,
+  defaulting to `[download] cover_art`).
 - Autocomplete dropdown with instant cached/prefix matches, plus an inline
   spinner and "Searching MusicBrainz…" row while a lookup is in flight.
 - The dropdown stays open while it is scrolled or navigated with the arrow
