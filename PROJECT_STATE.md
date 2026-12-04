@@ -1,6 +1,6 @@
 # Download Album — Project State
 
-_Last updated: 2026-12-03 · v0.1.0 · default branch `master`_
+_Last updated: 2026-12-04 · v0.1.0 · default branch `master`_
 
 ## What it is
 
@@ -10,7 +10,8 @@ tagged, organized music folder:
 1. Look the album up on MusicBrainz and take its official tracklist.
 2. Download each track from YouTube with `yt-dlp` (`ytsearch1:`).
 3. Write the audio in the configured format (Opus by default, copied from
-   YouTube's native stream) with tags and cover art via `ffmpeg`.
+   YouTube's native stream) with MusicBrainz metadata, cover art, and LRCLIB
+   lyrics.
 4. Save to `Music/<Album Artist>/<Album>/` as `3. Track Name.opus`.
 
 The goal is zero setup for end users and a very simple UI with most of the
@@ -146,14 +147,35 @@ Working and verified end to end:
 - LRCLIB lyrics: plain text and timed LRC, with no failure on a miss.
 - Autocomplete and download progress feedback.
 - 44 unit tests pass (2 ignored); release build succeeds.
+- `feat/metadata-lyrics` is merged into `master` at `d7664ae`; the working tree
+  is clean except for the separate, untracked `lyrics-embedder/` reference repo.
 
-Not done yet:
+## Next steps
 
-- Bundling `yt-dlp`/`ffmpeg` as sidecars (currently a system dependency).
-- Signed installer / release pipeline.
-- macOS support.
-- In-app settings UI for the output format (currently TOML only).
-- Remote/CI setup — the repo currently has no git remote.
+Ordered, nearest first:
+
+1. **Bundle sidecars** — ship `yt-dlp` and `ffmpeg` with the app, resolve them
+   from the Tauri resource dir first, then fall back to env vars and `PATH`.
+2. **Windows installer** — `cargo tauri build`, signed MSI/NSIS, and a
+   smoke-test on a clean Windows machine.
+3. **In-app settings** — format picker and lyrics toggle in the Settings panel,
+   written to the user config instead of hand-editing TOML.
+4. **Linux packaging** — AppImage/deb, verify tool lookup and the music folder.
+5. **macOS build** — universal binary, verify `open` and music paths.
+
+## Next functionalities
+
+Candidates, not yet scheduled:
+
+- Per-track retry and resume for failed YouTube matches, plus a manual match
+  override before retrying.
+- Artist overrides for compilations and featured tracks (album artist vs track
+  artist is already tagged correctly).
+- A download queue for several albums, with a compact history view.
+- Cover Art Archive fallback to release-group art when a release has no cover.
+- Optional `.lrc` sidecar files for players that do not read tag lyrics.
+- Cancel or pause an in-flight album download.
+- Cache resolved YouTube video IDs to speed up re-runs and reduce `403`s.
 
 ## Known issues
 
@@ -165,10 +187,3 @@ Not done yet:
 - Windows requires the WebView2 runtime (normally present on modern systems).
 - ffmpeg's MP3 muxer writes lyrics as `TXXX:USLT`, so MP3 files get a real
   `USLT` frame from a small `lofty` pass after ffmpeg finishes.
-
-## Next steps
-
-1. Bundle `yt-dlp` and `ffmpeg` as Tauri sidecars and resolve them at runtime.
-2. Produce a signed Windows installer and smoke-test a clean machine.
-3. Add Linux packaging and verify the tool lookup paths there.
-4. Add a macOS build.
