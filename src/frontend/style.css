@@ -449,6 +449,11 @@ h1 {
   border-color: rgba(137, 180, 250, 0.55);
 }
 
+/* A class that sets `display` beats the browser's `[hidden]` rule. */
+.titlebar-update[hidden] {
+  display: none;
+}
+
 .titlebar-update-dot {
   width: 6px;
   height: 6px;

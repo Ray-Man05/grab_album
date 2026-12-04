@@ -29,8 +29,16 @@ const USER_AGENT: &str = concat!(
 const YT_DLP_LATEST: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 const FFMPEG_LATEST: &str = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest";
 
-/// Serialise tool setup so a manual update cannot race the startup check.
-static TOOL_LOCK: Mutex<()> = Mutex::new(());
+/// Serialise each tool separately so a long ffmpeg download never blocks a
+/// yt-dlp update (or a track retry) and vice versa.
+static YT_DLP_LOCK: Mutex<()> = Mutex::new(());
+static FFMPEG_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock(mutex: &'static Mutex<()>) -> std::sync::MutexGuard<'static, ()> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// Progress event sent to the frontend while tools are installed or updated.
 #[derive(Debug, Clone, Serialize)]
@@ -292,9 +300,6 @@ fn mark_checked() {
 /// app-managed `yt-dlp` when it is due. Failures are reported through
 /// `tools-progress` and never block the app from starting.
 pub fn prepare(app: &AppHandle) -> ToolStatus {
-    let _guard = TOOL_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let settings = Settings::load_or_default().tools;
 
     emit(app, "start", "Checking external tools…", None);
@@ -315,7 +320,7 @@ pub fn prepare(app: &AppHandle) -> ToolStatus {
             ),
         }
     } else if settings.auto_update && update_due(settings.update_interval_hours) {
-        match update_yt_dlp_inner(app) {
+        match update_yt_dlp(app) {
             Ok(()) => {}
             Err(err) => emit(
                 app,
@@ -370,14 +375,12 @@ pub fn prepare(app: &AppHandle) -> ToolStatus {
 /// Force a `yt-dlp` refresh, for the manual button and for the retry path after
 /// a failed download.
 pub fn update_yt_dlp(app: &AppHandle) -> Result<(), String> {
-    let _guard = TOOL_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = lock(&YT_DLP_LOCK);
     update_yt_dlp_inner(app)
 }
 
-/// The unlocked implementation, used by `prepare` (which already holds the
-/// lock) and by the public wrapper.
+/// The unlocked implementation, used by the public wrapper (which holds the
+/// lock).
 fn update_yt_dlp_inner(app: &AppHandle) -> Result<(), String> {
     let Some(current) = find_yt_dlp() else {
         download_yt_dlp(app)?;
@@ -414,6 +417,28 @@ fn update_yt_dlp_inner(app: &AppHandle) -> Result<(), String> {
         }
         Ok(out) => {
             let message = tail(&out.stderr, 240);
+            // A non-writable system install (Homebrew, a distro package,
+            // Program Files) is the case a managed copy fixes. A network or
+            // server failure is not: downloading a second copy would not help
+            // and would only make the user wait.
+            if !looks_read_only(&message) {
+                emit(
+                    app,
+                    "yt-dlp-error",
+                    format!(
+                        "yt-dlp update failed: {}",
+                        if message.is_empty() {
+                            format!("yt-dlp exited with {}", out.status)
+                        } else {
+                            message
+                        }
+                    ),
+                    None,
+                );
+                return Err(
+                    "the installed yt-dlp could not be updated; check your connection".into(),
+                );
+            }
             emit(
                 app,
                 "yt-dlp",
@@ -447,7 +472,7 @@ fn update_yt_dlp_inner(app: &AppHandle) -> Result<(), String> {
     // A system install (Homebrew, a distro package, Program Files) is often
     // read-only. Keep the user's copy, but install a managed copy that the app
     // can update from now on.
-    download_yt_dlp(app).map(|_| ())
+    download_yt_dlp_inner(app).map(|_| ())
 }
 
 fn yt_dlp_asset() -> &'static str {
@@ -479,6 +504,11 @@ fn yt_dlp_asset() -> &'static str {
 }
 
 fn download_yt_dlp(app: &AppHandle) -> Result<PathBuf, String> {
+    let _guard = lock(&YT_DLP_LOCK);
+    download_yt_dlp_inner(app)
+}
+
+fn download_yt_dlp_inner(app: &AppHandle) -> Result<PathBuf, String> {
     let asset = yt_dlp_asset();
     let url = format!("{YT_DLP_LATEST}/{asset}");
     let target = managed_yt_dlp();
@@ -520,6 +550,11 @@ fn ffmpeg_asset() -> Result<&'static str, String> {
 }
 
 fn download_ffmpeg(app: &AppHandle) -> Result<PathBuf, String> {
+    let _guard = lock(&FFMPEG_LOCK);
+    download_ffmpeg_inner(app)
+}
+
+fn download_ffmpeg_inner(app: &AppHandle) -> Result<PathBuf, String> {
     let asset = ffmpeg_asset()?;
     let url = format!("{FFMPEG_LATEST}/{asset}");
     let archive = tools_dir().join(format!(".{asset}.download"));
@@ -673,6 +708,31 @@ fn fetch_text(url: &str) -> Result<String, String> {
     response
         .text()
         .map_err(|e| format!("could not read checksums: {e}"))
+}
+
+/// Whether a failed `yt-dlp --update-to` looks like a read-only or otherwise
+/// self-update-unaware install, the only case where downloading a managed copy
+/// is the right answer.
+fn looks_read_only(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "permission denied",
+        "access is denied",
+        "operation not permitted",
+        "read-only",
+        "readonly",
+        "not writable",
+        "no permission",
+        "os error 13",
+        "errno 13",
+        "installed yt-dlp with pip",
+        "wheel version",
+        "use that to update",
+        "package manager",
+        "not updatable",
+    ]
+    .iter()
+    .any(|marker| message.contains(marker))
 }
 
 fn checksum_for(sums: &str, asset: &str) -> Option<String> {
@@ -847,6 +907,20 @@ mod tests {
         assert_eq!(checksum_for(sums, "yt-dlp.exe"), Some("abc123".into()));
         assert_eq!(checksum_for(sums, "yt-dlp_linux"), Some("def456".into()));
         assert_eq!(checksum_for(sums, "missing"), None);
+    }
+
+    #[test]
+    fn only_read_only_failures_fall_back_to_a_managed_copy() {
+        assert!(looks_read_only(
+            "ERROR: no permission to write to /usr/local/bin/yt-dlp"
+        ));
+        assert!(looks_read_only(
+            "ERROR: You installed yt-dlp with pip or using the wheel version"
+        ));
+        assert!(!looks_read_only(
+            "ERROR: Unable to download webpage: <urlopen error [Errno -3]>"
+        ));
+        assert!(!looks_read_only(""));
     }
 
     #[test]
