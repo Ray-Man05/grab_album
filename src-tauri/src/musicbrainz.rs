@@ -16,10 +16,7 @@ const USER_AGENT: &str = "download-album/0.1.0 ( https://github.com/rayane/downl
 const CACHE_CAPACITY: usize = 64;
 
 fn boxed_error(message: impl Into<String>) -> Box<dyn std::error::Error> {
-    Box::new(std::io::Error::new(
-        std::io::ErrorKind::Other,
-        message.into(),
-    ))
+    Box::new(std::io::Error::other(message.into()))
 }
 
 /// Render a reqwest error with its causes ("dns error: ...", "connection reset").

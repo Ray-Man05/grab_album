@@ -44,9 +44,12 @@ src-tauri/config.toml  tunable defaults
 - `plan` — release details give the ordered tracklist.
 - `track` / `skip` / `track-done` / `track-error` — per-track work.
   Existing files are skipped, so re-running an album is cheap.
-- `artwork` — front cover from the Cover Art Archive, saved as `cover.jpg`.
-  It is embedded in formats that support it (MP3, M4A, FLAC); Ogg/Opus keeps
-  the folder image because ffmpeg cannot write Ogg cover art.
+- `artwork` - front cover from the Cover Art Archive, saved as `cover.jpg`.
+  It is embedded in every container that can carry art (MP3, M4A/AAC/ALAC,
+  FLAC, Opus and Vorbis). ffmpeg writes the cover for the first four; Ogg
+  covers are added afterwards as a base64 FLAC `PICTURE` block in
+  `METADATA_BLOCK_PICTURE`, matching MusicBrainz Picard. The folder image is
+  kept as a fallback for players that ignore embedded art.
 - Tags — release, artist, release-group, recording and release-track MBIDs,
   plus label, catalog number, barcode/ASIN, release country, media, script,
   language, sort names, release type/status, genre and ISRC. MP3 and MP4 use
@@ -141,7 +144,8 @@ Working and verified end to end:
 - Full download with correct tags, Opus output by default, `N. Title` file
   naming, and skip-on-rerun.
 - Format override verified end to end: Opus keeps the native stream; MP3 gets
-  ID3 tags plus an embedded cover; M4A/FLAC carry the same metadata and lyrics.
+  ID3 tags plus an embedded cover; M4A/FLAC carry the same metadata and lyrics;
+  Opus/Vorbis embed the cover through `METADATA_BLOCK_PICTURE`.
 - Complete MusicBrainz metadata (IDs, label/catalog, country, media, type,
   status, script/language, sort names, genre, ISRC) in every container.
 - LRCLIB lyrics: plain text and timed LRC, with no failure on a miss.
@@ -181,8 +185,6 @@ Candidates, not yet scheduled:
 
 - MusicBrainz intermittently returns `503`; retries and deadlines absorb it, but
   a cold lookup can take a few seconds.
-- Ogg/Opus files cannot carry an embedded cover because ffmpeg has no Ogg
-  picture writer; they rely on the `cover.jpg` saved in the album folder.
 - `yt-dlp` is GPL-licensed; review obligations before redistributing it.
 - Windows requires the WebView2 runtime (normally present on modern systems).
 - ffmpeg's MP3 muxer writes lyrics as `TXXX:USLT`, so MP3 files get a real

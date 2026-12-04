@@ -160,11 +160,22 @@ impl AudioFormat {
         matches!(self, Self::Opus | Self::Vorbis | Self::Flac)
     }
 
-    /// Whether ffmpeg can embed a front cover in this container.
+    /// Whether the container can carry an embedded front cover at all.
     ///
-    /// Ogg (Opus/Vorbis) is excluded: ffmpeg has no METADATA_BLOCK_PICTURE
-    /// writer, so the folder's `cover.jpg` is what players use instead.
+    /// Ogg (Opus/Vorbis) is included: the cover is stored as a base64 FLAC
+    /// `PICTURE` block in `METADATA_BLOCK_PICTURE`, the same way Picard does it.
     pub fn supports_embedded_cover(self) -> bool {
+        matches!(
+            self,
+            Self::Mp3 | Self::M4a | Self::Aac | Self::Alac | Self::Flac | Self::Opus | Self::Vorbis
+        )
+    }
+
+    /// Whether ffmpeg itself can attach the front cover while tagging.
+    ///
+    /// ffmpeg has no `METADATA_BLOCK_PICTURE` writer, so Ogg covers are added
+    /// afterwards by `download::embed_ogg_cover` instead.
+    pub fn ffmpeg_embeds_cover(self) -> bool {
         matches!(
             self,
             Self::Mp3 | Self::M4a | Self::Aac | Self::Alac | Self::Flac
@@ -372,9 +383,17 @@ mod tests {
         assert_eq!(AudioFormat::parse("flac").yt_dlp_name(), "flac");
         assert!(AudioFormat::parse("opus").is_opus());
         assert!(!AudioFormat::parse("mp3").is_opus());
-        assert!(!AudioFormat::parse("opus").supports_embedded_cover());
+        assert!(AudioFormat::parse("opus").supports_embedded_cover());
+        assert!(AudioFormat::parse("vorbis").supports_embedded_cover());
         assert!(AudioFormat::parse("mp3").supports_embedded_cover());
         assert!(AudioFormat::parse("flac").supports_embedded_cover());
+        assert!(!AudioFormat::parse("wav").supports_embedded_cover());
+
+        // ffmpeg can only write covers for the non-Ogg containers.
+        assert!(!AudioFormat::parse("opus").ffmpeg_embeds_cover());
+        assert!(!AudioFormat::parse("vorbis").ffmpeg_embeds_cover());
+        assert!(AudioFormat::parse("mp3").ffmpeg_embeds_cover());
+        assert!(AudioFormat::parse("flac").ffmpeg_embeds_cover());
     }
 
     #[test]

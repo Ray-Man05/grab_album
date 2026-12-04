@@ -296,7 +296,7 @@ const VORBIS_KEYS: &[(&str, &str)] = &[
     ("synchronisedlyrics", "SYNCHRONISEDLYRICS"),
 ];
 
-fn tag_key<'a>(audio: AudioFormat, key: &'a str) -> &'a str {
+fn tag_key(audio: AudioFormat, key: &str) -> &str {
     if audio.uses_vorbis_comments() {
         VORBIS_KEYS
             .iter()
@@ -717,9 +717,10 @@ fn download_one(
         .arg("-i")
         .arg(&raw);
 
-    // Ogg containers cannot hold ffmpeg's attached pictures; for those the
-    // cover stays next to the tracks as `cover.jpg`.
-    let embedded_cover = cover.filter(|_| audio.supports_embedded_cover());
+    // ffmpeg attaches the cover for most containers; Ogg needs a different
+    // mechanism after tagging (see `embed_ogg_cover`). The folder's cover.jpg
+    // is still written as a fallback for players that ignore embedded art.
+    let embedded_cover = cover.filter(|_| audio.ffmpeg_embeds_cover());
     if let Some(cover) = embedded_cover {
         cmd.arg("-i").arg(cover);
     }
@@ -919,6 +920,12 @@ fn download_one(
                 // MP3, a real USLT frame. The audio is already safe on disk,
                 // so a metadata failure must not discard the track.
                 let _ = write_file_tags(dest, audio, track, tags, lyrics);
+            } else if audio.supports_embedded_cover() && !audio.ffmpeg_embeds_cover() {
+                // Opus/Vorbis: ffmpeg cannot write `METADATA_BLOCK_PICTURE`, so
+                // lofty adds the base64 FLAC picture block Picard uses.
+                if let Some(cover) = cover {
+                    let _ = embed_ogg_cover(dest, cover);
+                }
             }
             Ok(())
         }
@@ -935,6 +942,60 @@ fn download_one(
             let _ = std::fs::remove_file(&staging);
             Err(format!("could not run ffmpeg: {e}"))
         }
+    }
+}
+
+/// Embed a front cover in an Ogg Opus/Vorbis file.
+///
+/// ffmpeg has no `METADATA_BLOCK_PICTURE` writer. The Vorbis-comment spec stores
+/// album art exactly like FLAC does: a `METADATA_BLOCK_PICTURE` tag holding the
+/// base64 of a FLAC `PICTURE` block (type, MIME type, description, dimensions
+/// and the image bytes). `lofty` builds that block, so this matches what
+/// MusicBrainz Picard and `mutagen` write.
+fn embed_ogg_cover(path: &Path, cover: &Path) -> Result<(), String> {
+    use lofty::config::WriteOptions;
+    use lofty::picture::{Picture, PictureType};
+    use lofty::prelude::{TagExt, TaggedFileExt};
+
+    let data = std::fs::read(cover).map_err(|e| format!("could not read cover: {e}"))?;
+    if data.is_empty() {
+        return Err("cover image is empty".to_string());
+    }
+
+    let mime = cover_mime(&data);
+    let picture = Picture::unchecked(data)
+        .pic_type(PictureType::CoverFront)
+        .mime_type(mime)
+        .description("Cover (front)")
+        .build();
+
+    let mut file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let tag = file
+        .primary_tag_mut()
+        .ok_or_else(|| "file has no tag to update".to_string())?;
+
+    // Re-downloading into an existing folder must not stack duplicate art.
+    tag.remove_picture_type(PictureType::CoverFront);
+    tag.push_picture(picture);
+
+    tag.save_to_path(path, WriteOptions::new())
+        .map_err(|e| e.to_string())
+}
+
+/// Detect the cover's MIME type from its magic bytes.
+///
+/// Cover Art Archive mostly serves JPEG, but some releases use PNG. The FLAC
+/// picture block needs a correct MIME string for players to show the art.
+fn cover_mime(data: &[u8]) -> lofty::picture::MimeType {
+    use lofty::picture::MimeType;
+
+    if data.starts_with(&[0x89, b'P', b'N', b'G']) {
+        MimeType::Png
+    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        MimeType::Jpeg
+    } else {
+        // Unknown image, but the bytes still travel in the picture block.
+        MimeType::from_str("application/octet-stream")
     }
 }
 
@@ -1069,6 +1130,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn detects_cover_mime_from_magic_bytes() {
+        use lofty::picture::MimeType;
+
+        assert_eq!(
+            cover_mime(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
+            MimeType::Png
+        );
+        assert_eq!(cover_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), MimeType::Jpeg);
+        assert_eq!(
+            cover_mime(b"not an image"),
+            MimeType::Unknown("application/octet-stream".into())
+        );
+    }
+
+    #[test]
     fn sanitizes_windows_forbidden_characters() {
         assert_eq!(sanitize_component("AC/DC: Live?"), "AC_DC_ Live_");
         assert_eq!(sanitize_component(r#"a<b>c|d"e\f*g"#), "a_b_c_d_e_f_g");
@@ -1115,5 +1191,66 @@ mod tests {
             "definitely-not-a-real-binary-xyz"
         )
         .is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn e2e_opus_cover_roundtrip() {
+        use lofty::picture::{MimeType, PictureType};
+        use lofty::prelude::TaggedFileExt;
+
+        let ffmpeg = find_tool("FFMPEG", "ffmpeg")
+            .or_else(|| Some(PathBuf::from(r"C:\yt-dlp\ffmpeg.exe")).filter(|p| p.is_file()));
+        let Some(ffmpeg) = ffmpeg else {
+            return;
+        };
+
+        let dir = std::env::temp_dir().join("da_opus_cover_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let opus = dir.join("t.opus");
+        let cover = dir.join("cover.png");
+
+        let status = Command::new(&ffmpeg)
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "libopus",
+                opus.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let status = Command::new(&ffmpeg)
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=64x64",
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                cover.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        embed_ogg_cover(&opus, &cover).unwrap();
+
+        let file = lofty::read_from_path(&opus).unwrap();
+        let tag = file.primary_tag().unwrap();
+        let pictures = tag.pictures();
+        assert_eq!(pictures.len(), 1);
+        assert_eq!(pictures[0].pic_type(), PictureType::CoverFront);
+        assert_eq!(pictures[0].mime_type(), Some(&MimeType::Png));
+        assert_eq!(pictures[0].data(), std::fs::read(&cover).unwrap());
     }
 }
