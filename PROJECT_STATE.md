@@ -189,10 +189,9 @@ Working and verified end to end:
   track.
 - Signed app self-updates via `tauri-plugin-updater`; the title bar shows an
   available release and installs it in place.
-- Unit tests cover config defaults/clamping, checksum parsing and sanitizing;
-  release build succeeds.
-- The metadata, lyrics and cover-art work is merged into `master`. This update
-  infrastructure lives on `feat/self-update`.
+- Unit tests cover config defaults/clamping, checksum parsing, read-only update
+  detection, archive extraction and sanitizing; release build succeeds.
+- The metadata, lyrics, cover-art and self-update work is merged into `master`.
 
 ## Next steps
 
