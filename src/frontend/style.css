@@ -376,6 +376,92 @@ h1 {
   opacity: 0.5;
 }
 
+.tools-block {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--surface-0);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tools-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tools-version {
+  font-size: 11px;
+  color: var(--overlay-0);
+  font-variant-numeric: tabular-nums;
+}
+
+.tools-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn-ghost.btn-small {
+  align-self: auto;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+
+.tools-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--overlay-0);
+}
+
+.tools-note.ok {
+  color: var(--green);
+}
+
+.tools-note.warn {
+  color: var(--yellow);
+}
+
+.titlebar-update {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 24px;
+  margin-right: 6px;
+  padding: 0 10px;
+  border: 1px solid rgba(137, 180, 250, 0.35);
+  border-radius: 999px;
+  background: rgba(137, 180, 250, 0.1);
+  color: var(--sky);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.titlebar-update:hover {
+  background: rgba(137, 180, 250, 0.2);
+  border-color: rgba(137, 180, 250, 0.55);
+}
+
+/* A class that sets `display` beats the browser's `[hidden]` rule. */
+.titlebar-update[hidden] {
+  display: none;
+}
+
+.titlebar-update-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sky);
+  box-shadow: 0 0 6px rgba(137, 180, 250, 0.6);
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -639,6 +725,12 @@ input.error-input {
 /* Once a download is on screen the hero is just noise: dropping it lets the
    status panel, log and "Open folder" action fit without scrolling. */
 .app:has(.status:not([hidden])) .hero {
+  display: none;
+}
+
+/* The expanded settings panel is tall enough to need the space the hero was
+   using. Hiding it keeps the whole app scroll-free at the minimum window size. */
+.app:has(.settings[open]) .hero {
   display: none;
 }
 

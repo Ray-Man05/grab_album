@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter};
 use crate::config::{AudioFormat, Settings};
 use crate::lyrics::{self, Lyrics};
 use crate::musicbrainz::{MusicBrainz, PlannedTrack};
+use crate::tools::{self, hidden_command, tail, Tools};
 
 /// Progress event sent to the frontend during a download.
 #[derive(Debug, Clone, Serialize)]
@@ -55,131 +56,6 @@ pub struct AlbumTags {
     pub date: Option<String>,
     pub track_total: u32,
     pub disc_total: u32,
-}
-
-/// External binaries required by the pipeline.
-#[derive(Debug, Clone, Serialize)]
-pub struct ToolStatus {
-    pub yt_dlp: Option<String>,
-    pub ffmpeg: Option<String>,
-    pub music_dir: String,
-    pub ready: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct Tools {
-    pub yt_dlp: PathBuf,
-    pub ffmpeg: PathBuf,
-}
-
-fn exe_name(name: &str) -> String {
-    if cfg!(windows) {
-        format!("{}.exe", name)
-    } else {
-        name.to_string()
-    }
-}
-
-fn search_dirs() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(home) = dirs::home_dir() {
-        dirs.push(home.join("yt-dlp"));
-        dirs.push(home.join(".local").join("bin"));
-    }
-    #[cfg(windows)]
-    {
-        dirs.push(PathBuf::from(r"C:\yt-dlp"));
-        dirs.push(PathBuf::from(r"C:\Program Files\yt-dlp"));
-    }
-    #[cfg(not(windows))]
-    {
-        dirs.push(PathBuf::from("/usr/local/bin"));
-        dirs.push(PathBuf::from("/usr/bin"));
-        dirs.push(PathBuf::from("/opt/homebrew/bin"));
-    }
-    dirs
-}
-
-fn find_tool(env_var: &str, binary: &str) -> Option<PathBuf> {
-    // 1. Explicit override.
-    if let Ok(value) = std::env::var(env_var) {
-        if !value.trim().is_empty() {
-            let candidate = PathBuf::from(value.trim());
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-
-    let file = exe_name(binary);
-
-    // 2. Next to the running executable (bundled sidecars).
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for candidate in [dir.join(&file), dir.join("bin").join(&file)] {
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-
-    // 3. PATH.
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
-            let candidate = dir.join(&file);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-
-    // 4. Well-known install locations.
-    for dir in search_dirs() {
-        let candidate = dir.join(&file);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-
-    None
-}
-
-impl Tools {
-    pub fn locate() -> ToolStatus {
-        let yt_dlp = find_tool("YT_DLP_PATH", "yt-dlp");
-        let ffmpeg = find_tool("FFMPEG_PATH", "ffmpeg");
-        ToolStatus {
-            ready: yt_dlp.is_some() && ffmpeg.is_some(),
-            yt_dlp: yt_dlp.map(|p| p.display().to_string()),
-            ffmpeg: ffmpeg.map(|p| p.display().to_string()),
-            music_dir: music_root().display().to_string(),
-        }
-    }
-
-    pub fn require() -> Result<Self, String> {
-        let status = Self::locate();
-        match (status.yt_dlp, status.ffmpeg) {
-            (Some(yt_dlp), Some(ffmpeg)) => Ok(Self {
-                yt_dlp: PathBuf::from(yt_dlp),
-                ffmpeg: PathBuf::from(ffmpeg),
-            }),
-            (None, _) => Err(
-                "yt-dlp was not found. Install it or set the YT_DLP_PATH environment variable."
-                    .into(),
-            ),
-            (_, None) => Err(
-                "ffmpeg was not found. Install it or set the FFMPEG_PATH environment variable."
-                    .into(),
-            ),
-        }
-    }
-}
-
-pub fn music_root() -> PathBuf {
-    dirs::audio_dir()
-        .or_else(|| dirs::home_dir().map(|h| h.join("Music")))
-        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Make a string safe to use as a file or directory name on every platform.
@@ -232,30 +108,6 @@ pub fn sanitize_component(input: &str) -> String {
     }
 
     out
-}
-
-#[cfg(windows)]
-fn hidden_command(program: &Path) -> Command {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut cmd = Command::new(program);
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd
-}
-
-#[cfg(not(windows))]
-fn hidden_command(program: &Path) -> Command {
-    Command::new(program)
-}
-
-fn tail(text: &[u8], max: usize) -> String {
-    let text = String::from_utf8_lossy(text);
-    let trimmed = text.trim();
-    if trimmed.chars().count() <= max {
-        return trimmed.to_string();
-    }
-    let start = trimmed.chars().count().saturating_sub(max);
-    trimmed.chars().skip(start).collect()
 }
 
 /// Canonical Vorbis-comment names for the ffmpeg metadata keys we use. The
@@ -463,14 +315,15 @@ fn run_blocking(
     lyrics_enabled: bool,
     cover_art: bool,
 ) -> Result<DownloadSummary, String> {
-    let tools = Tools::require()?;
+    let mut tools = Tools::require()?;
+    let mut yt_dlp_refreshed = false;
     let lyrics_client = if lyrics_enabled {
         lyrics::client()
     } else {
         None
     };
 
-    let dest_dir = music_root()
+    let dest_dir = tools::music_root()
         .join(sanitize_component(album_artist))
         .join(sanitize_component(album_title));
     std::fs::create_dir_all(&dest_dir)
@@ -541,7 +394,9 @@ fn run_blocking(
         };
 
         match download_one(
-            &tools,
+            app,
+            &mut tools,
+            &mut yt_dlp_refreshed,
             track,
             album_artist,
             album_title,
@@ -636,34 +491,17 @@ fn fetch_cover(release_id: &str, target: &Path) -> Option<PathBuf> {
     Some(target.to_path_buf())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn download_one(
-    tools: &Tools,
-    track: &PlannedTrack,
-    album_artist: &str,
-    album_title: &str,
-    tags: &AlbumTags,
-    work_dir: &Path,
-    dest: &Path,
-    cover: Option<&Path>,
-    lyrics: Option<&Lyrics>,
+/// Fetch one track's audio into `scratch`, returning yt-dlp's output so the
+/// caller can decide whether a failed run is worth retrying after an update.
+fn run_yt_dlp(
+    yt_dlp: &Path,
+    ffmpeg_dir: &Path,
+    query: &str,
+    scratch: &Path,
     audio: AudioFormat,
-) -> Result<(), String> {
-    // Per-track scratch space so stale files can never be reused.
-    let scratch = work_dir.join(".tmp");
-    let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch).map_err(|e| format!("could not create temp dir: {e}"))?;
-
-    let ffmpeg_dir = tools
-        .ffmpeg
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
-
-    let query = format!("{} - {}", track.artist, track.title);
-    let mut yt_dlp = hidden_command(&tools.yt_dlp);
-    yt_dlp
-        .arg("--ignore-config")
+) -> Result<std::process::Output, String> {
+    let mut cmd = hidden_command(yt_dlp);
+    cmd.arg("--ignore-config")
         .arg("--no-playlist")
         .arg("--no-warnings")
         .arg("--no-progress")
@@ -691,21 +529,73 @@ fn download_one(
         // yt-dlp leaves libopus at its 96 kbps default when a transcode is
         // needed; ask for the codec's maximum instead. When the source is
         // already Opus, yt-dlp copies it and these options are ignored.
-        yt_dlp
-            .arg("--postprocessor-args")
+        cmd.arg("--postprocessor-args")
             .arg("ExtractAudio:-b:a 512k -vbr on");
     }
 
-    let output = yt_dlp
-        .arg("--ffmpeg-location")
-        .arg(&ffmpeg_dir)
+    cmd.arg("--ffmpeg-location")
+        .arg(ffmpeg_dir)
         .arg("-o")
         .arg(scratch.join("track.%(ext)s"))
         .arg(format!("ytsearch1:{}", query))
         .output()
-        .map_err(|e| format!("could not run yt-dlp: {e}"))?;
+        .map_err(|e| format!("could not run yt-dlp: {e}"))
+}
 
-    let raw = scratch.join(format!("track.{}", audio.extension()));
+#[allow(clippy::too_many_arguments)]
+fn download_one(
+    app: &AppHandle,
+    tools: &mut Tools,
+    yt_dlp_refreshed: &mut bool,
+    track: &PlannedTrack,
+    album_artist: &str,
+    album_title: &str,
+    tags: &AlbumTags,
+    work_dir: &Path,
+    dest: &Path,
+    cover: Option<&Path>,
+    lyrics: Option<&Lyrics>,
+    audio: AudioFormat,
+) -> Result<(), String> {
+    // Per-track scratch space so stale files can never be reused.
+    let scratch = work_dir.join(".tmp");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).map_err(|e| format!("could not create temp dir: {e}"))?;
+
+    let ffmpeg_dir = tools
+        .ffmpeg
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let query = format!("{} - {}", track.artist, track.title);
+    let mut output = run_yt_dlp(&tools.yt_dlp, &ffmpeg_dir, &query, &scratch, audio)?;
+    let mut raw = scratch.join(format!("track.{}", audio.extension()));
+
+    // YouTube breaks yt-dlp regularly. When a track fails and the app has not
+    // refreshed yt-dlp yet for this album, update it and retry once. This is
+    // what keeps old installs working without asking the user to do anything.
+    if (!output.status.success() || !raw.is_file()) && !*yt_dlp_refreshed {
+        *yt_dlp_refreshed = true;
+        emit(
+            app,
+            "tools",
+            0,
+            0,
+            "yt-dlp failed — updating it and retrying the track…",
+        );
+        if tools::update_yt_dlp(app).is_ok() {
+            if let Ok(fresh) = Tools::require() {
+                *tools = fresh;
+            }
+            let _ = std::fs::remove_dir_all(&scratch);
+            std::fs::create_dir_all(&scratch)
+                .map_err(|e| format!("could not create temp dir: {e}"))?;
+            output = run_yt_dlp(&tools.yt_dlp, &ffmpeg_dir, &query, &scratch, audio)?;
+            raw = scratch.join(format!("track.{}", audio.extension()));
+        }
+    }
+
     if !output.status.success() || !raw.is_file() {
         let msg = tail(&output.stderr, 240);
         let _ = std::fs::remove_dir_all(&scratch);
@@ -1190,16 +1080,7 @@ mod tests {
     #[test]
     fn music_root_is_absolute_or_fallback() {
         // Should never be empty; on Windows it resolves to %USERPROFILE%\Music.
-        assert!(!music_root().display().to_string().is_empty());
-    }
-
-    #[test]
-    fn missing_env_var_falls_through_to_none_for_bogus_tool() {
-        assert!(find_tool(
-            "DOWNLOAD_ALBUM_TEST_MISSING",
-            "definitely-not-a-real-binary-xyz"
-        )
-        .is_none());
+        assert!(!tools::music_root().display().to_string().is_empty());
     }
 
     #[test]
@@ -1208,7 +1089,7 @@ mod tests {
         use lofty::picture::{MimeType, PictureType};
         use lofty::prelude::TaggedFileExt;
 
-        let ffmpeg = find_tool("FFMPEG", "ffmpeg")
+        let ffmpeg = tools::find_ffmpeg()
             .or_else(|| Some(PathBuf::from(r"C:\yt-dlp\ffmpeg.exe")).filter(|p| p.is_file()));
         let Some(ffmpeg) = ffmpeg else {
             return;

@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Default permissions for the main window (core IPC + events).",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "updater:default"]
 }

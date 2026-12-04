@@ -24,6 +24,21 @@ cover_art = true
 # SYNCHRONISEDLYRICS. Tracks LRCLIB does not know are still downloaded.
 enabled = true
 
+[tools]
+
+# Keep the app-managed yt-dlp current. The app checks once per
+# `update_interval_hours`; a system copy is used until it can be replaced by a
+# managed copy, so updates never need administrator rights.
+auto_update = true
+
+# Download ffmpeg (with ffprobe) into the app data directory when it is not
+# already on PATH. The archive is verified against the publisher's SHA-256
+# sums. Set to false to require a system ffmpeg instead.
+auto_install_ffmpeg = true
+
+# Hours between automatic yt-dlp update checks.
+update_interval_hours = 24
+
 [search]
 
 # Releases requested from MusicBrainz per query. A single larger request is

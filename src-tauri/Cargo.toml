@@ -13,6 +13,9 @@ urlencoding = "2.1"
 dirs = "5"
 tokio = { version = "1", features = ["time"] }
 lofty = "0.25"
+tauri-plugin-updater = "2"
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
