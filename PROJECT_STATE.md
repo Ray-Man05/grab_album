@@ -119,8 +119,9 @@ load.
 
 - `auto_update` (default `true`) checks the app-managed `yt-dlp` once per
   `update_interval_hours` (default `24`).
-- `auto_install_ffmpeg` (default `true`) downloads ffmpeg + ffprobe into the
-  app data directory when neither is on `PATH`.
+- `auto_install_ffmpeg` (default `true`) downloads a verified BtbN build
+  (ffmpeg, ffprobe and, on Windows, the shared-build DLLs) into the app data
+  directory when ffmpeg is not on `PATH`.
 
 All keys are optional, so older user configs still load.
 
@@ -162,11 +163,20 @@ directories. On startup the app installs anything missing:
 - `yt-dlp` comes from the official GitHub release for the platform, verified
   against `SHA2-256SUMS`, and lives at
   `%APPDATA%\download-album\tools\yt-dlp.exe` (or the platform equivalent).
-- `ffmpeg` is only downloaded when it is not on `PATH`. The BtbN GPL build is
-  verified against `checksums.sha256` and unpacked into the same `tools`
-  directory. macOS has no automatic build yet.
+- `ffmpeg` is only downloaded when it is not on `PATH`. On Windows the smaller
+  BtbN **shared** build is used, so `ffmpeg.exe`, `ffprobe.exe` and the DLLs are
+  installed together; Linux uses the static `.tar.xz` and extracts with `tar`.
+  Both are verified against `checksums.sha256`. macOS has no automatic build
+  yet.
 
-Installer builds use `cargo tauri build` and require the updater signing key.
+Installer builds use `cargo tauri build` and require the updater signing key:
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$env:USERPROFILE\.tauri\download-album.key" -Raw
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<your-key-password>"
+cargo tauri build
+```
+
 See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 
 ## Current status
@@ -190,23 +200,71 @@ Working and verified end to end:
 - Signed app self-updates via `tauri-plugin-updater`; the title bar shows an
   available release and installs it in place.
 - Unit tests cover config defaults/clamping, checksum parsing, read-only update
-  detection, archive extraction and sanitizing; release build succeeds.
-- The metadata, lyrics, cover-art and self-update work is merged into `master`.
+  detection, archive extraction and sanitizing.
+- Checks: `cargo test` → 53 passed, 3 ignored; `cargo clippy --all-targets -- -D
+  warnings`, `cargo fmt --check` and `node --check src/frontend/main.js` clean.
+- Signed `cargo tauri build` produced the MSI and NSIS installers plus both
+  updater `.sig` files.
+- Windows smoke tests: startup tool check, managed yt-dlp download (23.6 MB),
+  managed ffmpeg shared-build download (ffmpeg, ffprobe and 7 DLLs, then
+  `ffmpeg -version`), Settings open with no page scroll, update pill hidden
+  until a release exists, and a graceful error against the placeholder updater
+  endpoint.
+- The metadata, lyrics, cover-art and self-update work is merged into `master`
+  at `f5e64f9`. The working tree is clean except for the separate, untracked
+  `lyrics-embedder/` reference repo.
+
+## Before publishing
+
+Nothing else blocks a first release, but these steps are required. Items 1–5
+are one-time setup; items 6–11 repeat for every release.
+
+1. **Add a git remote.** This checkout has no remote configured, so tags and
+   commits cannot be pushed yet.
+2. **Point the updater at the real repository.** Replace
+   `rayane/download-album` in `src-tauri/tauri.conf.json` →
+   `plugins.updater.endpoints` with the actual `owner/repo`. Keep the
+   `/releases/latest/download/latest.json` path.
+3. **Replace the development signing key.** The committed public key belongs to
+   a dev keypair. Generate a production pair with
+   `cargo tauri signer generate -w $env:USERPROFILE\.tauri\download-album.key`
+   and put the new public key in `plugins.updater.pubkey`.
+4. **Add the GitHub Actions secrets** `TAURI_SIGNING_PRIVATE_KEY` (the full
+   private key file contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+5. **Decide on OS code signing.** The workflow signs updater artifacts but not
+   the installers themselves, so Windows SmartScreen and macOS Gatekeeper will
+   warn on first install unless a code-signing certificate is added.
+6. **Bump the version** in both `src-tauri/tauri.conf.json` and
+   `src-tauri/Cargo.toml`, then commit.
+7. **Run the release checks:**
+   `cargo test --release --manifest-path src-tauri/Cargo.toml`,
+   `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`,
+   `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check`, and
+   `node --check src/frontend/main.js`.
+8. **Build and smoke-test locally** with the signing variables set
+   (`cargo tauri build`), then install the MSI/NSIS on a clean Windows machine —
+   including a first run with no `yt-dlp` or `ffmpeg` on `PATH`.
+9. **Tag and push:** `git tag vX.Y.Z` then `git push origin master --tags`.
+   The release workflow builds Windows, Linux and macOS artifacts and creates a
+   **draft** release.
+10. **Publish the draft release** after checking the assets. `latest.json` is
+    read from the latest *published* release, so a draft is invisible to the
+    updater.
+11. **Verify the update path:** install the previous version, confirm the title
+    bar pill appears, install the update, and check that the app relaunches at
+    the new version.
 
 ## Next steps
 
 Ordered, nearest first:
 
-1. **Windows installer** — `cargo tauri build` with the signing key, signed
-   MSI/NSIS, and a smoke-test on a clean Windows machine (including a first-run
-   ffmpeg download).
-2. **Publish the first signed release** — set the real GitHub endpoint, add the
-   signing secrets, tag, and publish `latest.json` (see `RELEASING.md`).
-3. **In-app settings** — format picker and lyrics toggle in the Settings panel,
+1. **Complete the publishing checklist above** and publish the first signed
+   release.
+2. **In-app settings** — format picker and lyrics toggle in the Settings panel,
    written to the user config instead of hand-editing TOML.
-4. **Linux packaging** — AppImage/deb, verify tool lookup, ffmpeg extraction and
+3. **Linux packaging** — AppImage/deb, verify tool lookup, ffmpeg extraction and
    the music folder.
-5. **macOS build** — universal binary, verify `open` and music paths, and add an
+4. **macOS build** — universal binary, verify `open` and music paths, and add an
    automatic ffmpeg source or a clear Homebrew prompt.
 
 ## Next functionalities
@@ -230,9 +288,15 @@ Candidates, not yet scheduled:
 - `yt-dlp` is GPL-licensed; review obligations before redistributing it.
 - Windows requires the WebView2 runtime (normally present on modern systems).
 - The updater endpoint in `tauri.conf.json` still points at a placeholder
-  `rayane/download-album` repository; change it before publishing.
+  `rayane/download-album` repository, and the committed public key is a
+  development key. Both must be replaced before publishing (see
+  **Before publishing**).
+- This checkout has no git remote configured, so a release cannot be pushed
+  until one is added.
 - Updater artifacts require the signing key; a bare `cargo build` does not
   produce an installable/updatable bundle.
+- Installers are not OS-code-signed, so SmartScreen/Gatekeeper warnings are
+  expected until a code-signing certificate is added.
 - Automatic ffmpeg setup is Windows/Linux only. macOS users need Homebrew or
   `FFMPEG_PATH` for now.
 - ffmpeg's MP3 muxer writes lyrics as `TXXX:USLT`, so MP3 files get a real
