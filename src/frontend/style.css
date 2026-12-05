@@ -1,29 +1,26 @@
 /* ==========================================================================
    Download Album — minimalist UI
-   Flat platinum canvas, onyx ink, one tomato primary, ocean-blue focus.
+   One centered column, one primary action, selectable color palettes.
    ========================================================================== */
 
-:root {
-  /* ── Palette ──────────────────────────────────────────────────────────
-     Paste new values here to reskin. The rest of the UI uses only the
-     semantic roles below, so the primary, accent and neutrals all follow. */
+:root,
+[data-theme="platinum"] {
+  /* ── Platinum (default) ───────────────────────────────────────────────
+     Paste new values here to reskin the default theme. */
   --blue-slate: #66717e;
   --onyx: #141414;
   --platinum: #eef0f2;
   --tomato-jam: #cc2936;
   --ocean-blue: #0090c1;
 
-  /* ── Semantic roles ───────────────────────────────────────────────────
-     Reskin by editing the five palette values above. For a dark build,
-     set --bg: var(--onyx); --text: var(--platinum); --muted: #9aa3ae;
-     and leave --primary / --accent as they are. Surfaces, lines and
-     hovers derive from --bg and --text. */
   --bg: var(--platinum);
   --text: var(--onyx);
   --muted: var(--blue-slate);
   --primary: var(--tomato-jam);
   --accent: var(--ocean-blue);
   --on-primary: var(--platinum);
+
+  /* Derived roles follow the theme colors above. */
   --surface: color-mix(in srgb, var(--bg) 94%, var(--text) 6%);
   --line: color-mix(in srgb, var(--text) 14%, transparent);
   --line-strong: color-mix(in srgb, var(--text) 26%, transparent);
@@ -38,6 +35,42 @@
     BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "Cascadia Mono", "Consolas", ui-monospace, SFMono-Regular, Menlo,
     monospace;
+}
+
+/* ── Themes ─────────────────────────────────────────────────────────────
+   Add a theme by copying a block below, renaming its data-theme value,
+   and dropping in five colors. The settings dropdown discovers every
+   [data-theme] block in this file automatically. */
+
+[data-theme="harbor"] {
+  /* cerulean · carrot orange · pale sky · yellow green · sky surge */
+  --cerulean: #006e90;
+  --carrot-orange: #f18f01;
+  --pale-sky: #adcad6;
+  --yellow-green: #99c24d;
+  --sky-surge: #41bbd9;
+
+  --bg: var(--pale-sky);
+  --text: var(--cerulean);
+  --muted: color-mix(in srgb, var(--cerulean) 68%, var(--pale-sky));
+  --primary: var(--carrot-orange);
+  --accent: var(--sky-surge);
+  --on-primary: #141414;
+  /* Status colors need extra depth to stay legible on the pale canvas. */
+  --success: color-mix(in srgb, var(--yellow-green) 45%, #000);
+  --warning: color-mix(in srgb, var(--carrot-orange) 38%, #000);
+  --danger: #8c1d18;
+}
+
+[data-theme="midnight"] {
+  --bg: #141414;
+  --text: #eef0f2;
+  --muted: #9aa3ae;
+  --primary: #cc2936;
+  --accent: #0090c1;
+  --on-primary: #eef0f2;
+  --warning: color-mix(in srgb, var(--primary) 55%, #fff);
+  --danger: color-mix(in srgb, var(--primary) 55%, #fff);
 }
 
 * {
@@ -133,6 +166,41 @@ body {
   height: 100%;
 }
 
+.titlebar-btn {
+  width: 34px;
+  height: 100%;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.titlebar-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.titlebar-btn:hover,
+.titlebar-btn[aria-expanded="true"] {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.titlebar-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
 .window-controls {
   display: flex;
   height: 100%;
@@ -186,20 +254,31 @@ body {
 
 .main {
   flex: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 520px) minmax(0, 1fr);
-  align-content: start;
-  align-items: start;
-  gap: 32px;
-  padding: clamp(40px, 9vh, 88px) 24px 32px var(--gutter);
+  display: flex;
+  padding: 32px 24px;
   overflow-y: auto;
   overflow-x: hidden;
 }
 
-.form-shell,
+.stage {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  width: 100%;
+  max-width: 520px;
+}
+
+.form-shell {
+  width: 100%;
+  max-width: 520px;
+}
+
 .status {
   width: 100%;
-  max-width: none;
+  max-width: 520px;
 }
 
 /* ------------------------------------------------------------------ */
@@ -207,22 +286,9 @@ body {
 /* ------------------------------------------------------------------ */
 
 .form-shell {
-  position: relative;
   display: flex;
   flex-direction: column;
   gap: 28px;
-  padding-top: 28px;
-  border-top: 1px solid var(--text);
-}
-
-.form-shell::before {
-  content: "";
-  position: absolute;
-  top: -4px;
-  left: 0;
-  width: 7px;
-  height: 7px;
-  background: var(--primary);
 }
 
 .fields {
@@ -390,7 +456,7 @@ input.error-input {
 /* ------------------------------------------------------------------ */
 
 .btn-primary {
-  align-self: flex-end;
+  align-self: center;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -473,60 +539,123 @@ input.error-input {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Settings                                                           */
+/*  Settings drawer                                                    */
 /* ------------------------------------------------------------------ */
 
-.settings {
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+.drawer-scrim {
+  position: fixed;
+  inset: 40px 0 0 0;
+  z-index: 30;
+  background: rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
 }
 
-.settings summary {
+.drawer-scrim.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.settings-drawer {
+  position: fixed;
+  top: 40px;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  width: min(320px, calc(100vw - 40px));
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-left: 1px solid var(--line-strong);
+  box-shadow: -24px 0 48px color-mix(in srgb, var(--text) 8%, transparent);
+  overflow-y: auto;
+  transform: translateX(calc(100% + 56px));
+  pointer-events: none;
+  transition: transform 0.22s ease;
+}
+
+.settings-drawer.open {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.drawer-head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  width: max-content;
-  list-style: none;
-  cursor: pointer;
-  user-select: none;
+  justify-content: space-between;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.drawer-title {
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 1.2px;
+  letter-spacing: 1.4px;
   text-transform: uppercase;
   color: var(--muted);
-  transition: color 0.12s ease;
 }
 
-.settings summary::-webkit-details-marker {
-  display: none;
+.drawer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-right: -7px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
 }
 
-.settings summary:hover {
+.drawer-close:hover {
   color: var(--text);
+  background: var(--hover);
 }
 
-.settings summary:focus-visible {
+.drawer-close:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
-.settings-chevron {
-  width: 9px;
-  height: 9px;
+.drawer-close svg {
+  width: 11px;
+  height: 11px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
   stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: transform 0.15s ease;
-}
-
-.settings[open] .settings-chevron {
-  transform: rotate(90deg);
 }
 
 .settings-body {
-  margin-top: 14px;
+  margin-top: 2px;
+}
+
+.settings-body > .toggle-row:first-child {
+  padding-top: 14px;
+}
+
+.drawer-hint {
+  margin-top: auto;
+  padding-top: 18px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-align: center;
+  color: var(--text);
 }
 
 .toggle-row {
@@ -606,6 +735,51 @@ input.error-input {
 
 .toggle-input:disabled + .toggle-switch {
   opacity: 0.4;
+}
+
+.select-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.theme-select {
+  appearance: none;
+  height: 30px;
+  min-width: 120px;
+  padding: 0 28px 0 10px;
+  font-family: var(--font);
+  font-size: 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.theme-select:hover {
+  border-color: var(--muted);
+}
+
+.theme-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.select-chevron {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
 }
 
 .tools-block {
@@ -706,7 +880,7 @@ input.error-input {
 
 .status {
   margin-top: 0;
-  max-width: 460px;
+  max-width: 520px;
   padding-top: 16px;
   border-top: 1px solid var(--text);
   display: flex;
@@ -873,40 +1047,16 @@ input.error-input {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Stacked layout (narrow windows)                                    */
-/* ------------------------------------------------------------------ */
-
-@media (max-width: 860px) {
-  .main {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-  }
-
-  .form-shell,
-  .status {
-    max-width: 560px;
-  }
-
-  .status {
-    margin-top: 28px;
-  }
-}
-
-/* ------------------------------------------------------------------ */
 /*  Compact heights (minimum window size and smaller)                  */
 /* ------------------------------------------------------------------ */
 
 @media (max-height: 620px) {
   .main {
-    padding-top: 24px;
-    padding-bottom: 16px;
+    padding: 24px;
   }
 
   .form-shell {
     gap: 20px;
-    padding-top: 20px;
   }
 
   .status {
@@ -916,12 +1066,6 @@ input.error-input {
 
   .log {
     max-height: 92px;
-  }
-}
-
-@media (max-width: 860px) and (max-height: 620px) {
-  .status {
-    margin-top: 20px;
   }
 }
 

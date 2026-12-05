@@ -1,10 +1,17 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="platinum">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Download Album</title>
     <link rel="stylesheet" href="style.css" />
+    <script>
+      // Apply the saved theme before first paint so dark themes don't flash.
+      try {
+        const saved = localStorage.getItem("download-album.theme");
+        if (saved) document.documentElement.dataset.theme = saved;
+      } catch {}
+    </script>
   </head>
   <body>
     <div class="app">
@@ -16,6 +23,23 @@
         </div>
 
         <div class="titlebar-spacer" data-tauri-drag-region></div>
+
+        <button
+          class="titlebar-btn"
+          id="settings-toggle"
+          type="button"
+          aria-label="Settings"
+          aria-controls="settings-drawer"
+          aria-expanded="false"
+          title="Settings (Tab)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+            />
+          </svg>
+        </button>
 
         <button class="titlebar-update" id="titlebar-update" type="button" hidden>
           <span class="titlebar-update-dot" aria-hidden="true"></span>
@@ -40,148 +64,107 @@
       </header>
 
       <main class="main">
-        <form id="album-form" class="form-shell" novalidate>
-          <div class="fields" id="split-fields">
-            <div class="field">
-              <label for="artist">Artist<span class="label-hint">optional</span></label>
+        <div class="stage">
+          <form id="album-form" class="form-shell" novalidate>
+            <div class="fields" id="split-fields">
+              <div class="field">
+                <label for="artist">Artist<span class="label-hint">optional</span></label>
+                <div class="input-wrap">
+                  <input
+                    id="artist"
+                    name="artist"
+                    type="text"
+                    placeholder="Radiohead"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-autocomplete="list"
+                  />
+                  <span
+                    class="spinner input-spinner"
+                    id="artist-spinner"
+                    hidden
+                    aria-hidden="true"
+                  ></span>
+                  <ul class="suggestions" id="artist-suggestions" role="listbox" hidden></ul>
+                </div>
+                <span class="error" id="artist-error"></span>
+              </div>
+
+              <div class="field">
+                <label for="album">Album</label>
+                <div class="input-wrap">
+                  <input
+                    id="album"
+                    name="album"
+                    type="text"
+                    placeholder="OK Computer"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-autocomplete="list"
+                    autofocus
+                  />
+                  <span
+                    class="spinner input-spinner"
+                    id="album-spinner"
+                    hidden
+                    aria-hidden="true"
+                  ></span>
+                  <ul class="suggestions" id="album-suggestions" role="listbox" hidden></ul>
+                </div>
+                <span class="error" id="album-error"></span>
+              </div>
+            </div>
+
+            <div class="field" id="query-field" hidden>
+              <label for="query">Artist &amp; album</label>
               <div class="input-wrap">
                 <input
-                  id="artist"
-                  name="artist"
+                  id="query"
+                  name="query"
                   type="text"
-                  placeholder="Radiohead"
+                  placeholder="Radiohead — OK Computer"
                   autocomplete="off"
                   spellcheck="false"
                   aria-autocomplete="list"
                 />
                 <span
                   class="spinner input-spinner"
-                  id="artist-spinner"
+                  id="query-spinner"
                   hidden
                   aria-hidden="true"
                 ></span>
-                <ul class="suggestions" id="artist-suggestions" role="listbox" hidden></ul>
+                <ul class="suggestions" id="query-suggestions" role="listbox" hidden></ul>
               </div>
-              <span class="error" id="artist-error"></span>
+              <span class="error" id="query-error"></span>
             </div>
 
-            <div class="field">
-              <label for="album">Album</label>
-              <div class="input-wrap">
-                <input
-                  id="album"
-                  name="album"
-                  type="text"
-                  placeholder="OK Computer"
-                  autocomplete="off"
-                  spellcheck="false"
-                  aria-autocomplete="list"
-                  autofocus
-                />
+            <button class="btn-primary" id="submit-btn" type="submit">
+              <span class="btn-label">Download</span>
+            </button>
+          </form>
+
+          <section class="status" id="status-panel" hidden>
+            <div class="status-head">
+              <span class="status-main">
                 <span
-                  class="spinner input-spinner"
-                  id="album-spinner"
+                  class="spinner status-spinner"
+                  id="status-spinner"
                   hidden
                   aria-hidden="true"
                 ></span>
-                <ul class="suggestions" id="album-suggestions" role="listbox" hidden></ul>
-              </div>
-              <span class="error" id="album-error"></span>
+                <span class="status-text" id="status-text">Starting…</span>
+              </span>
+              <span class="status-count" id="status-count"></span>
             </div>
-          </div>
-
-          <div class="field" id="query-field" hidden>
-            <label for="query">Artist &amp; album</label>
-            <div class="input-wrap">
-              <input
-                id="query"
-                name="query"
-                type="text"
-                placeholder="Radiohead — OK Computer"
-                autocomplete="off"
-                spellcheck="false"
-                aria-autocomplete="list"
-              />
-              <span
-                class="spinner input-spinner"
-                id="query-spinner"
-                hidden
-                aria-hidden="true"
-              ></span>
-              <ul class="suggestions" id="query-suggestions" role="listbox" hidden></ul>
+            <div class="progress">
+              <div class="progress-fill" id="progress-bar"></div>
             </div>
-            <span class="error" id="query-error"></span>
-          </div>
-
-          <button class="btn-primary" id="submit-btn" type="submit">
-            <span class="btn-label">Download</span>
-          </button>
-
-          <details class="settings" id="settings">
-            <summary>
-              <svg class="settings-chevron" viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M4.2 2.5 7.7 6l-3.5 3.5" />
-              </svg>
-              <span>Settings</span>
-            </summary>
-            <div class="settings-body">
-              <label class="toggle-row" for="unified-toggle">
-                <span class="toggle-copy">
-                  <span class="toggle-title">Single search field</span>
-                  <span class="toggle-hint">Look up artist and album together</span>
-                </span>
-                <input class="toggle-input" id="unified-toggle" type="checkbox" />
-                <span class="toggle-switch" aria-hidden="true"></span>
-              </label>
-              <label class="toggle-row" for="cover-art-toggle">
-                <span class="toggle-copy">
-                  <span class="toggle-title">Cover art</span>
-                  <span class="toggle-hint">Download and embed the album cover</span>
-                </span>
-                <input class="toggle-input" id="cover-art-toggle" type="checkbox" />
-                <span class="toggle-switch" aria-hidden="true"></span>
-              </label>
-
-              <div class="tools-block">
-                <div class="tools-block-head">
-                  <span class="toggle-title">Tools &amp; updates</span>
-                  <span class="tools-version" id="tools-version"></span>
-                </div>
-                <div class="tools-actions">
-                  <button class="btn-ghost btn-small" id="update-ytdlp" type="button">
-                    Update yt-dlp
-                  </button>
-                  <button class="btn-ghost btn-small" id="check-update" type="button">
-                    Check for updates
-                  </button>
-                </div>
-                <p class="tools-note" id="update-note" hidden></p>
-              </div>
-            </div>
-          </details>
-        </form>
-
-        <section class="status" id="status-panel" hidden>
-          <div class="status-head">
-            <span class="status-main">
-              <span
-                class="spinner status-spinner"
-                id="status-spinner"
-                hidden
-                aria-hidden="true"
-              ></span>
-              <span class="status-text" id="status-text">Starting…</span>
-            </span>
-            <span class="status-count" id="status-count"></span>
-          </div>
-          <div class="progress">
-            <div class="progress-fill" id="progress-bar"></div>
-          </div>
-          <pre class="log" id="log"></pre>
-          <button class="btn-ghost" id="open-folder" type="button" hidden>
-            Open folder
-          </button>
-        </section>
+            <pre class="log" id="log"></pre>
+            <button class="btn-ghost" id="open-folder" type="button" hidden>
+              Open folder
+            </button>
+          </section>
+        </div>
       </main>
 
       <footer class="footer">
@@ -190,6 +173,74 @@
           <span id="env-text">Checking tools…</span>
         </span>
       </footer>
+
+      <div class="drawer-scrim" id="settings-scrim" aria-hidden="true"></div>
+
+      <aside
+        class="settings-drawer"
+        id="settings-drawer"
+        aria-label="Settings"
+        aria-hidden="true"
+        inert
+      >
+        <div class="drawer-head">
+          <span class="drawer-title">Settings</span>
+          <button class="drawer-close" id="settings-close" type="button" aria-label="Close settings">
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M3.2 3.2l5.6 5.6M8.8 3.2l-5.6 5.6" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="settings-body">
+          <label class="toggle-row" for="theme-select">
+            <span class="toggle-copy">
+              <span class="toggle-title">Theme</span>
+              <span class="toggle-hint">App color scheme</span>
+            </span>
+            <span class="select-wrap">
+              <select class="theme-select" id="theme-select"></select>
+              <svg class="select-chevron" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M2.5 4.5 6 8l3.5-3.5" />
+              </svg>
+            </span>
+          </label>
+          <label class="toggle-row" for="unified-toggle">
+            <span class="toggle-copy">
+              <span class="toggle-title">Single search field</span>
+              <span class="toggle-hint">Look up artist and album together</span>
+            </span>
+            <input class="toggle-input" id="unified-toggle" type="checkbox" />
+            <span class="toggle-switch" aria-hidden="true"></span>
+          </label>
+          <label class="toggle-row" for="cover-art-toggle">
+            <span class="toggle-copy">
+              <span class="toggle-title">Cover art</span>
+              <span class="toggle-hint">Download and embed the album cover</span>
+            </span>
+            <input class="toggle-input" id="cover-art-toggle" type="checkbox" />
+            <span class="toggle-switch" aria-hidden="true"></span>
+          </label>
+
+          <div class="tools-block">
+            <div class="tools-block-head">
+              <span class="toggle-title">Tools &amp; updates</span>
+              <span class="tools-version" id="tools-version"></span>
+            </div>
+            <div class="tools-actions">
+              <button class="btn-ghost btn-small" id="update-ytdlp" type="button">
+                Update yt-dlp
+              </button>
+              <button class="btn-ghost btn-small" id="check-update" type="button">
+                Check for updates
+              </button>
+            </div>
+            <p class="tools-note" id="update-note" hidden></p>
+          </div>
+        </div>
+
+        <p class="drawer-hint"><span class="kbd">Tab</span> opens settings · <span class="kbd">Esc</span> closes</p>
+      </aside>
     </div>
 
     <script src="main.js"></script>

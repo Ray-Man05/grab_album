@@ -18,6 +18,7 @@
   const queryField = document.getElementById("query-field");
   const unifiedToggle = document.getElementById("unified-toggle");
   const coverArtToggle = document.getElementById("cover-art-toggle");
+  const themeSelect = document.getElementById("theme-select");
   const submitBtn = document.getElementById("submit-btn");
   const submitLabel = submitBtn.querySelector(".btn-label");
   const artistError = document.getElementById("artist-error");
@@ -38,6 +39,12 @@
   const checkUpdateBtn = document.getElementById("check-update");
   const toolsVersion = document.getElementById("tools-version");
   const updateNote = document.getElementById("update-note");
+  const settingsToggle = document.getElementById("settings-toggle");
+  const settingsDrawer = document.getElementById("settings-drawer");
+  const settingsClose = document.getElementById("settings-close");
+  const settingsScrim = document.getElementById("settings-scrim");
+  const mainEl = document.querySelector(".main");
+  let settingsOpen = false;
 
   // -------------------------------------------------------------------------
   // Tauri bridge
@@ -884,7 +891,7 @@
         // Private/locked storage: the toggle still works for this session.
       }
     }
-    if (focus) (unified ? queryInput : albumInput).focus();
+    if (focus && !settingsOpen) (unified ? queryInput : albumInput).focus();
   }
 
   unifiedToggle.addEventListener("change", () => {
@@ -934,6 +941,80 @@
     } catch (err) {
       log(`download settings unavailable, using defaults: ${err}`);
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Theme (persisted across launches; discovered from style.css)
+  // -------------------------------------------------------------------------
+  const THEME_KEY = "download-album.theme";
+  const DEFAULT_THEME = "platinum";
+
+  // Every `[data-theme="..."]` block in the stylesheet becomes an option, so
+  // adding a theme is just adding a block of colors to style.css.
+  function availableThemes() {
+    const ids = [];
+    for (const sheet of document.styleSheets) {
+      let rules;
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
+      for (const rule of rules) {
+        const selector = rule.selectorText;
+        if (!selector) continue;
+        const match = selector.match(/\[data-theme="([^"]+)"\]/);
+        if (match && !ids.includes(match[1])) ids.push(match[1]);
+      }
+    }
+    return ids;
+  }
+
+  function themeLabel(id) {
+    return id
+      .replace(/[-_]+/g, " ")
+      .replace(/\b\w/g, (character) => character.toUpperCase());
+  }
+
+  function applyTheme(id, { persist = true } = {}) {
+    document.documentElement.dataset.theme = id;
+    themeSelect.value = id;
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_KEY, id);
+      } catch {
+        // Private/locked storage: the theme still applies for this session.
+      }
+    }
+  }
+
+  function initThemes() {
+    const ids = availableThemes();
+    if (!ids.length) ids.push(DEFAULT_THEME);
+
+    let stored = null;
+    try {
+      stored = localStorage.getItem(THEME_KEY);
+    } catch {
+      stored = null;
+    }
+    const initial = ids.includes(stored)
+      ? stored
+      : ids.includes(DEFAULT_THEME)
+        ? DEFAULT_THEME
+        : ids[0];
+
+    themeSelect.replaceChildren(
+      ...ids.map((id) => {
+        const option = document.createElement("option");
+        option.value = id;
+        option.textContent = themeLabel(id);
+        return option;
+      })
+    );
+
+    applyTheme(initial, { persist: false });
+    themeSelect.addEventListener("change", () => applyTheme(themeSelect.value));
   }
 
   // -------------------------------------------------------------------------
@@ -1032,6 +1113,58 @@
   checkUpdateBtn.addEventListener("click", () => checkForUpdates({ manual: true }));
   updateYtdlpBtn.addEventListener("click", updateYtDlp);
   titlebarUpdate.addEventListener("click", installUpdate);
+
+  // -------------------------------------------------------------------------
+  // Settings drawer (Tab opens; Esc, scrim or the close button dismiss)
+  // -------------------------------------------------------------------------
+  let settingsReturnFocus = null;
+
+  function setSettingsOpen(open) {
+    if (open === settingsOpen) return;
+    settingsOpen = open;
+    settingsDrawer.classList.toggle("open", open);
+    settingsScrim.classList.toggle("open", open);
+    settingsDrawer.setAttribute("aria-hidden", String(!open));
+    settingsToggle.setAttribute("aria-expanded", String(open));
+
+    if (open) {
+      settingsReturnFocus = document.activeElement;
+      settingsDrawer.removeAttribute("inert");
+      mainEl.setAttribute("inert", "");
+      settingsClose.focus();
+    } else {
+      settingsDrawer.setAttribute("inert", "");
+      mainEl.removeAttribute("inert");
+      const target = settingsReturnFocus;
+      settingsReturnFocus = null;
+      if (target && typeof target.focus === "function") target.focus();
+    }
+  }
+
+  settingsToggle.addEventListener("click", () => setSettingsOpen(!settingsOpen));
+  settingsClose.addEventListener("click", () => setSettingsOpen(false));
+  settingsScrim.addEventListener("click", () => setSettingsOpen(false));
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && settingsOpen) {
+      event.preventDefault();
+      setSettingsOpen(false);
+      return;
+    }
+    // Plain Tab opens the drawer. Once open, Tab keeps its normal focus
+    // traversal so the controls inside remain keyboard accessible.
+    if (
+      event.key === "Tab" &&
+      !settingsOpen &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      setSettingsOpen(true);
+    }
+  });
 
   // -------------------------------------------------------------------------
   // Progress events
@@ -1284,5 +1417,6 @@
     }
   }
 
+  initThemes();
   boot();
 })();
