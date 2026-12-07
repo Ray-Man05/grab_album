@@ -478,10 +478,13 @@
     const items = [];
     for (const cached of queryCache.values()) {
       for (const release of cached) {
-        if (seen.has(release.id)) continue;
+        // Language editions share the release-group id, so the variant is part
+        // of a row's identity.
+        const key = `${release.id}|${release.variant || ""}`;
+        if (seen.has(key)) continue;
         const words = wordsOf(`${release.artist} ${release.title}`);
         if (tokens.every((token) => words.some((word) => word.startsWith(token)))) {
-          seen.add(release.id);
+          seen.add(key);
           items.push(release);
         }
       }
@@ -491,13 +494,14 @@
 
   function albumMeta(release) {
     const year = release.date ? release.date.slice(0, 4) : "";
-    // Albums from an artist listing have no pressing details, but compilations
-    // and live records are worth calling out so two same-named entries differ.
+    // Language editions share a title, so the variant tag is the only thing
+    // that tells Sabaton's Swedish and English *Carolus Rex* apart.
+    const variant = release.variant || "";
     const kind =
       Array.isArray(release.secondary_types) && release.secondary_types.length
         ? release.secondary_types.join(", ")
         : "";
-    return [release.artist, year, kind].filter(Boolean).join(" · ");
+    return [release.artist, year, variant, kind].filter(Boolean).join(" · ");
   }
 
   function renderAlbumSuggestions(releases) {
@@ -510,19 +514,25 @@
         value: release,
       })),
       (release) => {
-        albumInput.value = release.title;
+        const title = displayTitle(release);
+        albumInput.value = title;
         if (!artistInput.value.trim() && release.artist) {
           artistInput.value = release.artist;
         }
         selectedAlbum = release;
-        selectedAlbumLabel = release.title;
+        selectedAlbumLabel = title;
         clearErrors();
       }
     );
   }
 
+  /** Title plus the edition, so a picked language version stays visible. */
+  function displayTitle(release) {
+    return release.variant ? `${release.title} (${release.variant})` : release.title;
+  }
+
   function formatRelease(release) {
-    return `${release.artist} — ${release.title}`;
+    return `${release.artist} — ${displayTitle(release)}`;
   }
 
   function renderQuerySuggestions(releases) {
@@ -1291,6 +1301,7 @@
         if (selectedRelease && normalize(query) === normalize(selectedLabel)) {
           summary = await invoke("download_album_group", {
             mbid: selectedRelease.id,
+            releaseId: selectedRelease.release_id || null,
             coverArt,
           });
         } else {
@@ -1302,7 +1313,11 @@
             ? selectedAlbum
             : null;
         summary = picked
-          ? await invoke("download_album_group", { mbid: picked.id, coverArt })
+          ? await invoke("download_album_group", {
+              mbid: picked.id,
+              releaseId: picked.release_id || null,
+              coverArt,
+            })
           : await invoke("download_album", {
               artist,
               album,

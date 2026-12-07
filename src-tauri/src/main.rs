@@ -127,6 +127,7 @@ async fn download_album_group(
     app: AppHandle,
     state: State<'_, MbState>,
     mbid: String,
+    release_id: Option<String>,
     cover_art: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     let mbid = mbid.trim().to_string();
@@ -134,7 +135,15 @@ async fn download_album_group(
         return Err("No album selected.".into());
     }
     let mb = client(&state)?;
-    download::download_release_group(app, mb, mbid, cover_art).await
+    // Edition rows already point at the pressing to fetch; otherwise resolve
+    // the pressing for the chosen album.
+    match release_id
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+    {
+        Some(release_id) => download::download_release(app, mb, release_id, cover_art).await,
+        None => download::download_release_group(app, mb, mbid, cover_art).await,
+    }
 }
 
 /// Resolve a free-text artist/album query, then download the best match.
@@ -151,7 +160,10 @@ async fn download_album_combined(
     }
     let mb = client(&state)?;
     let best = mb.choose_combined_target(&query).await?;
-    download::download_release_group(app, mb, best.id, cover_art).await
+    match best.release_id {
+        Some(release_id) => download::download_release(app, mb, release_id, cover_art).await,
+        None => download::download_release_group(app, mb, best.id, cover_art).await,
+    }
 }
 
 /// Report whether yt-dlp/ffmpeg were found, for the UI status line.

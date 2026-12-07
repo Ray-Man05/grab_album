@@ -19,6 +19,58 @@ const CACHE_CAPACITY: usize = 64;
 /// typed text as that artist's name. Below it the text is searched as free text.
 const ARTIST_MATCH_SCORE: i32 = 90;
 
+/// Secondary release-group types a discography never lists. They are excluded
+/// in the query, not only after the response: MusicBrainz scores compilations
+/// and live records above the studio albums, so they would otherwise fill the
+/// whole result window (Motörhead's first 100 hits were almost all
+/// compilations and *Ace of Spades* never appeared).
+const NON_ALBUM_SECONDARY_TYPES: &[&str] = &[
+    "compilation",
+    "live",
+    "remix",
+    "soundtrack",
+    "demo",
+    "interview",
+    "spokenword",
+    "audiobook",
+    "mixtape",
+    "dj-mix",
+];
+
+/// How many multi-language albums one query may inspect in full. Each lookup is
+/// one extra request; the cap keeps a discography search responsive.
+const MAX_VARIANT_LOOKUPS: usize = 3;
+
+/// An album is split into language editions only when at least this many
+/// languages are advertised. A single "Japanese edition" or "German pressing"
+/// is a country edition of the same album, not a second version, and splitting
+/// on it would duplicate most albums.
+const MIN_VARIANT_TAGS: usize = 2;
+
+/// Language words that mark a separate edition of an album. Only words inside a
+/// trailing parenthetical/bracket (or in a release's disambiguation comment)
+/// count, so an album called "English Settlement" is not split.
+const VARIANT_TAGS: &[&str] = &[
+    "english",
+    "swedish",
+    "spanish",
+    "french",
+    "german",
+    "italian",
+    "japanese",
+    "portuguese",
+    "dutch",
+    "russian",
+    "polish",
+    "finnish",
+    "norwegian",
+    "danish",
+    "korean",
+    "mandarin",
+    "cantonese",
+    "latin",
+];
+
 fn boxed_error(message: impl Into<String>) -> Box<dyn std::error::Error> {
     Box::new(std::io::Error::other(message.into()))
 }
@@ -290,8 +342,11 @@ impl MusicBrainz {
             // result, so there is nothing to show here.
             return Ok(Vec::new());
         };
+        let Some(entries) = self.expand_groups(groups, check).await? else {
+            return Ok(Vec::new());
+        };
         let items = rank_groups(
-            groups,
+            entries,
             &self.search,
             Some(album).filter(|album| !album.trim().is_empty()),
         );
@@ -368,38 +423,61 @@ impl MusicBrainz {
                 artist_name,
             } => {
                 let lucene = build_discography_query(&artist_id, &self.search);
-                let groups = self
-                    .search_release_groups(&lucene, self.search.discography_limit, check)
+                let Some(entries) = self
+                    .search_entries(&lucene, self.search.discography_limit, check)
                     .await?
-                    .unwrap_or_default();
-                (discography(groups, &self.search, &artist_name), true)
+                else {
+                    return Ok(CombinedSearch::default());
+                };
+                let items = discography(entries, &self.search, &artist_name);
+                if items.is_empty() {
+                    // The typed text may be an album title that also happens to
+                    // be an artist's name: MusicBrainz has an artist called
+                    // Carolus Rex, but that is also Sabaton's album.
+                    let lucene = build_free_text_query(query, &self.search);
+                    let Some(entries) = self
+                        .search_entries(&lucene, self.search.fetch_limit, check)
+                        .await?
+                    else {
+                        return Ok(CombinedSearch::default());
+                    };
+                    (rank_free_text(entries, &self.search, query), false)
+                } else {
+                    (items, true)
+                }
             }
             QueryPlan::ArtistAlbum { artist_id, album } => {
                 let lucene = build_artist_album_query(&artist_id, &album, &self.search);
-                let groups = self
-                    .search_release_groups(&lucene, self.search.fetch_limit, check)
+                let Some(entries) = self
+                    .search_entries(&lucene, self.search.fetch_limit, check)
                     .await?
-                    .unwrap_or_default();
-                let mut items = rank_groups(groups, &self.search, Some(&album));
+                else {
+                    return Ok(CombinedSearch::default());
+                };
+                let mut items = rank_groups(entries, &self.search, Some(&album));
                 if items.is_empty() {
                     // Concepts the release-group index does not split the way
                     // the user typed (subtitles, guest credits, punctuation).
                     let lucene = build_free_text_query(query, &self.search);
-                    let groups = self
-                        .search_release_groups(&lucene, self.search.fetch_limit, check)
+                    let Some(entries) = self
+                        .search_entries(&lucene, self.search.fetch_limit, check)
                         .await?
-                        .unwrap_or_default();
-                    items = rank_groups(groups, &self.search, None);
+                    else {
+                        return Ok(CombinedSearch::default());
+                    };
+                    items = rank_free_text(entries, &self.search, query);
                 }
                 (items, false)
             }
             QueryPlan::FreeText => {
                 let lucene = build_free_text_query(query, &self.search);
-                let groups = self
-                    .search_release_groups(&lucene, self.search.fetch_limit, check)
+                let Some(entries) = self
+                    .search_entries(&lucene, self.search.fetch_limit, check)
                     .await?
-                    .unwrap_or_default();
-                (rank_groups(groups, &self.search, None), false)
+                else {
+                    return Ok(CombinedSearch::default());
+                };
+                (rank_free_text(entries, &self.search, query), false)
             }
         };
 
@@ -419,27 +497,7 @@ impl MusicBrainz {
             return Ok(None);
         };
 
-        let typed = words(query);
-        for artist in artists {
-            if artist.score.unwrap_or(0) < ARTIST_MATCH_SCORE {
-                continue;
-            }
-            let Some(rest) = subtract_words(&typed, &artist.name) else {
-                continue;
-            };
-            return Ok(Some(if rest.is_empty() {
-                QueryPlan::Discography {
-                    artist_id: artist.id,
-                    artist_name: artist.name,
-                }
-            } else {
-                QueryPlan::ArtistAlbum {
-                    artist_id: artist.id,
-                    album: rest.join(" "),
-                }
-            }));
-        }
-        Ok(Some(QueryPlan::FreeText))
+        Ok(Some(plan_from_artists(artists, &words(query))))
     }
 
     /// Query the artist index without a field prefix: `Insomnium Anno 1696`
@@ -472,13 +530,85 @@ impl MusicBrainz {
         check: StaleCheck<'_>,
     ) -> Result<Option<Vec<ReleaseGroupItem>>, Box<dyn std::error::Error>> {
         let url = format!(
-            "{}release-group?query={}&limit={}&fmt=json",
+            "{}release-group?query={}&inc=releases&limit={}&fmt=json",
             MUSICBRAINZ_BASE,
             urlencoding::encode(lucene),
             limit.clamp(1, 100)
         );
         let resp: Option<ReleaseGroupSearchResponse> = self.search_json(&url, check).await?;
         Ok(resp.map(|resp| resp.release_groups))
+    }
+
+    /// Search release groups and expand language editions in one step.
+    async fn search_entries(
+        &self,
+        lucene: &str,
+        limit: usize,
+        check: StaleCheck<'_>,
+    ) -> Result<Option<Vec<AlbumEntry>>, Box<dyn std::error::Error>> {
+        let Some(groups) = self.search_release_groups(lucene, limit, check).await? else {
+            return Ok(None);
+        };
+        self.expand_groups(groups, check).await
+    }
+
+    /// Split groups that exist in several languages into one row per edition.
+    ///
+    /// Most albums need no extra request: the edition title or disambiguation
+    /// carried by `inc=releases` is enough to notice variants. Only groups that
+    /// advertise at least [`MIN_VARIANT_TAGS`] languages are fetched in full, so
+    /// a language edition can point at the pressing the user actually wants
+    /// (the original, not a reissue). At most [`MAX_VARIANT_LOOKUPS`] groups are
+    /// inspected per query to keep the dropdown responsive.
+    async fn expand_groups(
+        &self,
+        groups: Vec<ReleaseGroupItem>,
+        check: StaleCheck<'_>,
+    ) -> Result<Option<Vec<AlbumEntry>>, Box<dyn std::error::Error>> {
+        let mut entries = Vec::new();
+        let mut inspected = 0;
+        for group in groups {
+            let tags = group_variant_tags(&group);
+            if tags.len() >= MIN_VARIANT_TAGS && inspected < MAX_VARIANT_LOOKUPS {
+                inspected += 1;
+                match self.variant_entries(&group, &tags, check).await? {
+                    Some(editions) if !editions.is_empty() => {
+                        entries.extend(editions);
+                        continue;
+                    }
+                    Some(_) => {}
+                    None => return Ok(None),
+                }
+            }
+            entries.push(AlbumEntry::from_group(group));
+        }
+        Ok(Some(entries))
+    }
+
+    /// Build one row per language edition of one release group.
+    async fn variant_entries(
+        &self,
+        group: &ReleaseGroupItem,
+        tags: &[String],
+        check: StaleCheck<'_>,
+    ) -> Result<Option<Vec<AlbumEntry>>, Box<dyn std::error::Error>> {
+        if !mbid_is_safe(&group.id) {
+            return Ok(Some(Vec::new()));
+        }
+        let url = format!(
+            "{}release?release-group={}&limit=100&fmt=json",
+            MUSICBRAINZ_BASE, group.id
+        );
+        let Some(resp): Option<ReleaseSearchResponse> = self.search_json(&url, check).await? else {
+            return Ok(None);
+        };
+
+        Ok(Some(edition_entries(
+            group,
+            tags,
+            &resp.releases,
+            &self.search,
+        )))
     }
 
     /// Search for artists by name (used for artist autocomplete).
@@ -671,6 +801,10 @@ pub fn build_artist_album_query(artist_id: &str, album: &str, search: &SearchSet
 pub fn build_discography_query(artist_id: &str, search: &SearchSettings) -> String {
     let mut parts = vec![format!("arid:{}", artist_id.trim())];
     parts.extend(filter_terms(search));
+    parts.push(format!(
+        "NOT secondarytype:({})",
+        NON_ALBUM_SECONDARY_TYPES.join(" OR ")
+    ));
     parts.join(" AND ")
 }
 
@@ -704,35 +838,126 @@ fn list_term(field: &str, values: &[String]) -> Option<String> {
     Some(format!("{field}:({})", terms.join(" OR ")))
 }
 
+/// One dropdown row: an album, or one language edition of an album.
+struct AlbumEntry {
+    score: i32,
+    artist: String,
+    /// Release-group MBID: the album's identity. Edition rows keep the same
+    /// group id and add the pressing they represent.
+    group_id: String,
+    title: String,
+    date: Option<String>,
+    primary_type: Option<String>,
+    secondary_types: Vec<String>,
+    variant: Option<String>,
+    release_id: Option<String>,
+}
+
+impl AlbumEntry {
+    fn from_group_parts(group: &ReleaseGroupItem) -> Self {
+        Self {
+            score: group.score.unwrap_or(100),
+            artist: join_credits(&group.artist_credit),
+            group_id: group.id.clone(),
+            title: group.title.clone(),
+            date: group.first_release_date.clone(),
+            primary_type: group.primary_type.clone(),
+            secondary_types: group.secondary_types.clone(),
+            variant: None,
+            release_id: None,
+        }
+    }
+
+    fn from_group(group: ReleaseGroupItem) -> Self {
+        Self::from_group_parts(&group)
+    }
+
+    /// Two rows are the same album only when title *and* edition match, so
+    /// "Carolus Rex (Swedish)" and "(English)" both survive while the duplicate
+    /// *Paranoid* groups still collapse.
+    fn dedupe_key(&self, with_artist: bool) -> String {
+        let variant = self.variant.as_deref().unwrap_or("");
+        if with_artist {
+            format!("{}|{}|{}", fold(&self.artist), fold(&self.title), variant)
+        } else {
+            format!("{}|{}", fold(&self.title), variant)
+        }
+    }
+
+    fn suggestion(self) -> ReleaseSuggestion {
+        ReleaseSuggestion {
+            score: self.score,
+            artist: self.artist,
+            id: self.group_id,
+            title: self.title,
+            date: self.date,
+            primary_type: self.primary_type,
+            secondary_types: self.secondary_types,
+            variant: self.variant,
+            release_id: self.release_id,
+        }
+    }
+}
+
+/// Pick one pressing per language edition. Kept pure so the live probes can
+/// exercise the same decision the app makes.
+fn edition_entries(
+    group: &ReleaseGroupItem,
+    tags: &[String],
+    releases: &[ReleaseSearchItem],
+    search: &SearchSettings,
+) -> Vec<AlbumEntry> {
+    let mut editions = Vec::new();
+    for tag in tags {
+        let matching: Vec<ReleaseSearchItem> = releases
+            .iter()
+            .filter(|release| release_variant(release).as_deref() == Some(tag.as_str()))
+            .cloned()
+            .collect();
+        if let Some(best) = pick_edition(matching, search) {
+            let mut entry = AlbumEntry::from_group_parts(group);
+            entry.variant = Some(tag.clone());
+            entry.release_id = Some(best.id);
+            if best.date.is_some() {
+                entry.date = best.date;
+            }
+            editions.push(entry);
+        }
+    }
+
+    editions
+}
+
 /// Build the dropdown list for an artist-only query.
 ///
 /// Compilations, live records and remixes are skipped: a band page for "the
 /// albums" should not be 60 greatest-hits collections. The rest is sorted
-/// chronologically and deduplicated by title, because MusicBrainz sometimes
-/// keeps two release groups for the same record.
+/// chronologically and deduplicated by title + edition, because MusicBrainz
+/// sometimes keeps two release groups for the same record.
 fn discography(
-    groups: Vec<ReleaseGroupItem>,
+    entries: Vec<AlbumEntry>,
     search: &SearchSettings,
     artist_name: &str,
 ) -> Vec<ReleaseSuggestion> {
-    let mut groups: Vec<ReleaseGroupItem> = groups
+    let mut entries: Vec<AlbumEntry> = entries
         .into_iter()
-        .filter(|group| group.secondary_types.is_empty())
-        .filter(|group| !group.title.trim().is_empty())
+        .filter(|entry| entry.secondary_types.is_empty())
+        .filter(|entry| !entry.title.trim().is_empty())
         .collect();
-    groups.sort_by(|a, b| {
-        date_key(&a.first_release_date)
-            .cmp(&date_key(&b.first_release_date))
+    entries.sort_by(|a, b| {
+        date_key(&a.date)
+            .cmp(&date_key(&b.date))
             .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            .then_with(|| a.variant.cmp(&b.variant))
     });
 
     let mut seen = HashSet::new();
     let mut items = Vec::new();
-    for group in groups {
-        if !seen.insert(fold(&group.title)) {
+    for entry in entries {
+        if !seen.insert(entry.dedupe_key(false)) {
             continue;
         }
-        let mut item = suggestion(group);
+        let mut item = entry.suggestion();
         if item.artist.trim().is_empty() {
             item.artist = artist_name.to_string();
         }
@@ -748,45 +973,90 @@ fn discography(
 ///
 /// `exact_title` is the album part of an artist-scoped query: an exact title
 /// match (ignoring case and punctuation) always beats a fuzzy one. Repeats of
-/// the same artist + title are collapsed, keeping the earliest edition.
+/// the same artist + title + edition are collapsed, keeping the earliest.
 fn rank_groups(
-    groups: Vec<ReleaseGroupItem>,
+    entries: Vec<AlbumEntry>,
     search: &SearchSettings,
     exact_title: Option<&str>,
 ) -> Vec<ReleaseSuggestion> {
+    rank_entries(entries, search, exact_title, None)
+}
+
+/// Rank a whole-text search.
+///
+/// MusicBrainz can score a tribute album above the real record, so an entry
+/// whose artist is named in the typed text wins first: "AC/DC Back in Black"
+/// lists AC/DC's *Back in Black* above *Backed in Black: AC/DC Tribute*.
+fn rank_free_text(
+    entries: Vec<AlbumEntry>,
+    search: &SearchSettings,
+    query: &str,
+) -> Vec<ReleaseSuggestion> {
+    rank_entries(entries, search, None, Some(&words(query)))
+}
+
+/// True when every word of `artist` occurs in the typed query.
+fn artist_named_in(artist: &str, query_words: &[String]) -> bool {
+    let artist_words = strip_article(&words(artist));
+    !artist_words.is_empty()
+        && artist_words.iter().all(|word| {
+            query_words
+                .iter()
+                .any(|candidate| fold(candidate) == fold(word))
+        })
+}
+
+fn rank_entries(
+    entries: Vec<AlbumEntry>,
+    search: &SearchSettings,
+    exact_title: Option<&str>,
+    artist_hint: Option<&[String]>,
+) -> Vec<ReleaseSuggestion> {
+    struct Ranked {
+        artist_hit: bool,
+        exact: bool,
+        score: i32,
+        date: String,
+        title: String,
+        variant: Option<String>,
+        entry: AlbumEntry,
+    }
+
     let wanted = exact_title.map(fold);
-    let mut ranked: Vec<(bool, i32, String, String, ReleaseSuggestion)> = groups
+    let mut ranked: Vec<Ranked> = entries
         .into_iter()
-        .filter(|group| exact_title.is_some() || group.score.unwrap_or(100) >= search.min_score)
-        .map(|group| {
-            let exact = wanted
+        .filter(|entry| exact_title.is_some() || entry.score >= search.min_score)
+        .map(|entry| Ranked {
+            artist_hit: artist_hint
+                .is_some_and(|query_words| artist_named_in(&entry.artist, query_words)),
+            exact: wanted
                 .as_ref()
-                .is_some_and(|wanted| fold(&group.title) == *wanted);
-            (
-                exact,
-                group.score.unwrap_or(100),
-                date_key(&group.first_release_date),
-                fold(&group.title),
-                suggestion(group),
-            )
+                .is_some_and(|wanted| fold(&entry.title) == *wanted),
+            score: entry.score,
+            date: date_key(&entry.date),
+            title: fold(&entry.title),
+            variant: entry.variant.clone(),
+            entry,
         })
         .collect();
 
     ranked.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| b.1.cmp(&a.1))
-            .then_with(|| a.2.cmp(&b.2))
-            .then_with(|| a.3.cmp(&b.3))
+        b.artist_hit
+            .cmp(&a.artist_hit)
+            .then_with(|| b.exact.cmp(&a.exact))
+            .then_with(|| b.score.cmp(&a.score))
+            .then_with(|| a.date.cmp(&b.date))
+            .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| a.variant.cmp(&b.variant))
     });
 
     let mut seen = HashSet::new();
     let mut items = Vec::new();
-    for (_, _, _, _, item) in ranked {
-        let key = format!("{}|{}", fold(&item.artist), fold(&item.title));
-        if !seen.insert(key) {
+    for ranked in ranked {
+        if !seen.insert(ranked.entry.dedupe_key(true)) {
             continue;
         }
-        items.push(item);
+        items.push(ranked.entry.suggestion());
         if items.len() >= search.max_results {
             break;
         }
@@ -794,15 +1064,86 @@ fn rank_groups(
     items
 }
 
-fn suggestion(group: ReleaseGroupItem) -> ReleaseSuggestion {
-    ReleaseSuggestion {
-        score: group.score.unwrap_or(100),
-        artist: join_credits(&group.artist_credit),
-        id: group.id,
-        title: group.title,
-        date: group.first_release_date,
-        primary_type: group.primary_type,
-        secondary_types: group.secondary_types,
+/// Edition language of one pressing: a "X version" disambiguation comment wins,
+/// then a trailing parenthetical that is the language itself.
+fn release_variant(release: &ReleaseSearchItem) -> Option<String> {
+    release
+        .disambiguation
+        .as_deref()
+        .and_then(language_version)
+        .or_else(|| variant_word_in_title(&release.title))
+}
+
+/// Languages advertised by a group's embedded pressings.
+fn group_variant_tags(group: &ReleaseGroupItem) -> Vec<String> {
+    let mut tags: Vec<String> = variant_word_in_title(&group.title).into_iter().collect();
+    tags.extend(group.releases.iter().filter_map(|release| {
+        release
+            .disambiguation
+            .as_deref()
+            .and_then(language_version)
+            .or_else(|| variant_word_in_title(&release.title))
+    }));
+    tags.sort();
+    tags.dedup();
+    tags
+}
+
+/// A language named before "version" ("English version, bonus version").
+///
+/// Country editions are deliberately not language variants: "Japanese edition"
+/// or "German pressing" is another pressing of the same-language album, and
+/// splitting those would duplicate most albums in a discography.
+fn language_version(text: &str) -> Option<String> {
+    let tokens = words(text);
+    tokens.windows(2).find_map(|pair| {
+        if pair[1].eq_ignore_ascii_case("version") {
+            language_tag(&pair[0])
+        } else {
+            None
+        }
+    })
+}
+
+/// The display form of a language word, if it is one.
+fn language_tag(word: &str) -> Option<String> {
+    let lowered = word.to_lowercase();
+    VARIANT_TAGS
+        .contains(&lowered.as_str())
+        .then(|| capitalize(&lowered))
+}
+
+/// Find a language word inside a trailing parenthetical or bracket
+/// ("Carolus Rex (English)"). An album titled "English Settlement" is not a
+/// variant because the language word is not in brackets, and "(Japanese
+/// Edition)" is a country edition, not a translated album.
+fn variant_word_in_title(title: &str) -> Option<String> {
+    let mut trimmed = title.trim_end();
+    for _ in 0..2 {
+        let close = trimmed.chars().last()?;
+        let open = match close {
+            ')' => '(',
+            ']' => '[',
+            _ => return None,
+        };
+        let start = trimmed.rfind(open)?;
+        let inside = &trimmed[start + 1..trimmed.len() - 1];
+        let tokens = words(inside);
+        if tokens.len() == 1 {
+            if let Some(tag) = language_tag(&tokens[0]) {
+                return Some(tag);
+            }
+        }
+        trimmed = trimmed[..start].trim_end();
+    }
+    None
+}
+
+fn capitalize(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 
@@ -816,6 +1157,29 @@ fn pick_pressing(
         .partition(|item| status_matches(item, search));
     let mut candidates = if wanted.is_empty() { other } else { wanted };
     candidates.sort_by_key(|item| version_rank(item, search));
+    candidates.into_iter().next()
+}
+
+/// Pick the pressing that best represents one language edition.
+///
+/// The earliest release wins here (the original edition), with the usual
+/// country preference only as a tie-break: a 2012 Swedish version should not be
+/// replaced by a 2022 anniversary reissue.
+fn pick_edition(
+    items: Vec<ReleaseSearchItem>,
+    search: &SearchSettings,
+) -> Option<ReleaseSearchItem> {
+    let (wanted, other): (Vec<_>, Vec<_>) = items
+        .into_iter()
+        .partition(|item| status_matches(item, search));
+    let mut candidates = if wanted.is_empty() { other } else { wanted };
+    candidates.sort_by_key(|item| {
+        (
+            date_key(&item.date),
+            country_rank(item, search),
+            item.track_count.unwrap_or(u32::MAX),
+        )
+    });
     candidates.into_iter().next()
 }
 
@@ -888,6 +1252,10 @@ fn date_key(date: &Option<String>) -> String {
 }
 
 /// Lowercase, punctuation-free form used to compare titles and artist names.
+///
+/// Accents are folded to their base letter so an unaccented query still names
+/// the artist: "Motorhead" matches "Motörhead" and "Sigur Ros" matches "Sigur
+/// Rós".
 fn fold(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut pending_space = false;
@@ -896,13 +1264,41 @@ fn fold(value: &str) -> String {
             if pending_space && !out.is_empty() {
                 out.push(' ');
             }
-            out.push(ch);
+            push_unaccented(&mut out, ch);
             pending_space = false;
         } else {
             pending_space = true;
         }
     }
     out
+}
+
+/// Append a lowercase character, replacing accented Latin letters with the
+/// base spelling MusicBrainz users type on a plain keyboard.
+fn push_unaccented(out: &mut String, ch: char) {
+    match ch {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => out.push('a'),
+        'æ' => out.push_str("ae"),
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => out.push('c'),
+        'ď' | 'đ' | 'ð' => out.push('d'),
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => out.push('e'),
+        'ğ' | 'ĝ' | 'ġ' | 'ģ' => out.push('g'),
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => out.push('i'),
+        'ĳ' => out.push_str("ij"),
+        'ĺ' | 'ļ' | 'ľ' | 'ł' => out.push('l'),
+        'ñ' | 'ń' | 'ņ' | 'ň' => out.push('n'),
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => out.push('o'),
+        'œ' => out.push_str("oe"),
+        'ŕ' | 'ŗ' | 'ř' => out.push('r'),
+        'ß' => out.push_str("ss"),
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => out.push('s'),
+        'ţ' | 'ť' | 'ŧ' | 'ț' => out.push('t'),
+        'þ' => out.push_str("th"),
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => out.push('u'),
+        'ý' | 'ÿ' | 'ŷ' => out.push('y'),
+        'ź' | 'ż' | 'ž' => out.push('z'),
+        other => out.push(other),
+    }
 }
 
 /// A query without its artist's words: the album part of "Insomnium Anno 1696".
@@ -919,10 +1315,59 @@ fn subtract_words(typed: &[String], artist: &str) -> Option<Vec<String>> {
     for word in artist_words {
         let position = remaining
             .iter()
-            .position(|candidate| candidate.eq_ignore_ascii_case(&word))?;
+            .position(|candidate| fold(candidate) == fold(&word))?;
         remaining.remove(position);
     }
     Some(strip_article(&remaining))
+}
+
+/// True when the typed words begin with the artist's name.
+///
+/// MusicBrainz scores fuzzy artist matches generously: for "AC/DC Back in
+/// Black" the artist results are led by a band literally called "Back in
+/// Black". Treating that as the artist would look for an AC/DC album by the
+/// wrong band, so an artist only scopes a query when its name comes first.
+fn starts_with_artist(typed: &[String], artist: &str) -> bool {
+    let raw = words(artist);
+    let stripped = strip_article(&raw);
+    let is_prefix = |name: &[String]| {
+        !name.is_empty()
+            && name.len() <= typed.len()
+            && name
+                .iter()
+                .zip(typed)
+                .all(|(word, candidate)| fold(word) == fold(candidate))
+    };
+    is_prefix(&raw) || is_prefix(&stripped)
+}
+
+/// Decide what the artist candidates mean for the typed text.
+///
+/// An artist-only query is order-insensitive (every word already matched), but
+/// an artist plus album query must actually start with the artist, so a band
+/// called "Back in Black" cannot hijack "AC/DC Back in Black".
+fn plan_from_artists(artists: Vec<ArtistSearchItem>, typed: &[String]) -> QueryPlan {
+    for artist in artists {
+        if artist.score.unwrap_or(0) < ARTIST_MATCH_SCORE {
+            continue;
+        }
+        let Some(rest) = subtract_words(typed, &artist.name) else {
+            continue;
+        };
+        if rest.is_empty() {
+            return QueryPlan::Discography {
+                artist_id: artist.id,
+                artist_name: artist.name,
+            };
+        }
+        if starts_with_artist(typed, &artist.name) {
+            return QueryPlan::ArtistAlbum {
+                artist_id: artist.id,
+                album: rest.join(" "),
+            };
+        }
+    }
+    QueryPlan::FreeText
 }
 
 /// Drop a leading "the"/"a"/"an" so "Beatles" still matches "The Beatles".
@@ -1027,9 +1472,13 @@ struct ReleaseSearchResponse {
     releases: Vec<ReleaseSearchItem>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct ReleaseSearchItem {
     id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    disambiguation: Option<String>,
     #[serde(default)]
     date: Option<String>,
     #[serde(default)]
@@ -1062,6 +1511,19 @@ struct ReleaseGroupItem {
     primary_type: Option<String>,
     #[serde(default, rename = "secondary-types")]
     secondary_types: Vec<String>,
+    /// Pressings included with `inc=releases`; their titles reveal language
+    /// editions ("Carolus Rex (English)") that need their own row.
+    #[serde(default)]
+    releases: Vec<ReleaseStub>,
+}
+
+/// The parts of an embedded release that identify an edition.
+#[derive(Deserialize, Clone, Default)]
+struct ReleaseStub {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    disambiguation: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -1395,6 +1857,14 @@ pub struct ReleaseSuggestion {
     pub primary_type: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub secondary_types: Vec<String>,
+    /// Language/edition tag when the album exists in several versions, e.g.
+    /// "English" and "Swedish" for Sabaton's *Carolus Rex*.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+    /// Pressing to download when this row is one edition; absent means the
+    /// pressing is resolved when the user downloads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_id: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1506,7 +1976,10 @@ mod tests {
         );
         assert_eq!(
             build_discography_query(id, &settings()),
-            format!("arid:{id} AND primarytype:(album) AND status:(official)")
+            format!(
+                "arid:{id} AND primarytype:(album) AND status:(official) AND NOT secondarytype:({})",
+                NON_ALBUM_SECONDARY_TYPES.join(" OR ")
+            )
         );
     }
 
@@ -1605,6 +2078,106 @@ mod tests {
         assert!(subtract_words(&words("Black Sabbath"), "Black Sabbath Riot").is_none());
     }
 
+    #[test]
+    fn an_artist_only_scopes_a_query_when_its_name_comes_first() {
+        assert!(starts_with_artist(
+            &words("Insomnium Anno 1696"),
+            "Insomnium"
+        ));
+        assert!(starts_with_artist(&words("AC/DC Back in Black"), "AC/DC"));
+        // "Back in Black" is a band, but here it is the album title.
+        assert!(!starts_with_artist(
+            &words("AC/DC Back in Black"),
+            "Back in Black"
+        ));
+        // A leading article is optional on either side.
+        assert!(starts_with_artist(
+            &words("Beatles Abbey Road"),
+            "The Beatles"
+        ));
+        assert!(starts_with_artist(
+            &words("The Beatles Abbey Road"),
+            "The Beatles"
+        ));
+    }
+
+    #[test]
+    fn an_album_title_that_is_also_a_band_name_does_not_hijack_the_artist() {
+        let artists: ArtistSearchResponse = serde_json::from_str(
+            r#"{"artists": [
+                {"id": "back-in-black", "name": "Back in Black", "score": 100}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            plan_from_artists(artists.artists, &words("AC/DC Back in Black")),
+            QueryPlan::FreeText
+        ));
+
+        let artists: ArtistSearchResponse = serde_json::from_str(
+            r#"{"artists": [
+                {"id": "insomnium", "name": "Insomnium", "score": 100}
+            ]}"#,
+        )
+        .unwrap();
+        match plan_from_artists(artists.artists, &words("Insomnium Anno 1696")) {
+            QueryPlan::ArtistAlbum { artist_id, album } => {
+                assert_eq!(artist_id, "insomnium");
+                assert_eq!(album, "Anno 1696");
+            }
+            _ => panic!("expected an artist + album plan"),
+        }
+    }
+
+    #[test]
+    fn accents_do_not_hide_an_artist_name() {
+        assert_eq!(fold("Motörhead"), "motorhead");
+        assert_eq!(fold("Sigur Rós"), "sigur ros");
+        assert_eq!(
+            subtract_words(&words("Motorhead Ace of Spades"), "Motörhead").unwrap(),
+            words("Ace of Spades")
+        );
+
+        let artists: ArtistSearchResponse = serde_json::from_str(
+            r#"{"artists": [
+                {"id": "motorhead", "name": "Motörhead", "score": 100}
+            ]}"#,
+        )
+        .unwrap();
+        match plan_from_artists(artists.artists, &words("Motorhead Ace of Spades")) {
+            QueryPlan::ArtistAlbum { artist_id, album } => {
+                assert_eq!(artist_id, "motorhead");
+                assert_eq!(album, "Ace of Spades");
+            }
+            _ => panic!("expected an artist + album plan"),
+        }
+    }
+
+    #[test]
+    fn free_text_ranking_prefers_the_artist_named_in_the_query() {
+        let resp: ReleaseGroupSearchResponse = serde_json::from_str(
+            r#"{
+              "release-groups": [
+                { "id": "tribute", "title": "Backed in Black: AC/DC Tribute", "score": 100,
+                  "primary-type": "Album", "artist-credit": [{ "name": "Various Artists" }] },
+                { "id": "real", "title": "Back in Black", "score": 97,
+                  "primary-type": "Album", "artist-credit": [{ "name": "AC/DC" }] },
+                { "id": "orchestral", "title": "Orchestral Music Tribute to AC/DC", "score": 89,
+                  "primary-type": "Album",
+                  "artist-credit": [{ "name": "The Back In Black Orchestral Ensemble" }] }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let entries = resp
+            .release_groups
+            .into_iter()
+            .map(AlbumEntry::from_group)
+            .collect();
+        let items = rank_free_text(entries, &settings(), "AC/DC Back in Black");
+        assert_eq!(items[0].id, "real", "the real record outranks the tribute");
+    }
+
     const GROUPS_JSON: &str = r#"{
       "release-groups": [
         { "id": "rg-live", "title": "Live at X", "score": 100, "first-release-date": "2018",
@@ -1632,7 +2205,12 @@ mod tests {
     #[test]
     fn discography_drops_secondary_types_sorts_and_dedupes() {
         let resp: ReleaseGroupSearchResponse = serde_json::from_str(GROUPS_JSON).unwrap();
-        let items = discography(resp.release_groups, &settings(), "Insomnium");
+        let entries = resp
+            .release_groups
+            .into_iter()
+            .map(AlbumEntry::from_group)
+            .collect();
+        let items = discography(entries, &settings(), "Insomnium");
 
         let titles: Vec<&str> = items.iter().map(|item| item.title.as_str()).collect();
         assert_eq!(
@@ -1667,7 +2245,12 @@ mod tests {
     #[test]
     fn rank_groups_puts_the_exact_album_title_first() {
         let resp: ReleaseGroupSearchResponse = serde_json::from_str(RANK_JSON).unwrap();
-        let items = rank_groups(resp.release_groups, &settings(), Some("Paranoid"));
+        let entries = resp
+            .release_groups
+            .into_iter()
+            .map(AlbumEntry::from_group)
+            .collect();
+        let items = rank_groups(entries, &settings(), Some("Paranoid"));
         assert_eq!(items[0].id, "rg-paranoid");
         assert_eq!(items.len(), 4, "exact title bypasses the score floor");
     }
@@ -1675,8 +2258,116 @@ mod tests {
     #[test]
     fn rank_groups_drops_low_confidence_free_text_hits() {
         let resp: ReleaseGroupSearchResponse = serde_json::from_str(RANK_JSON).unwrap();
-        let items = rank_groups(resp.release_groups, &settings(), None);
+        let entries = resp
+            .release_groups
+            .into_iter()
+            .map(AlbumEntry::from_group)
+            .collect();
+        let items = rank_groups(entries, &settings(), None);
         assert!(items.iter().all(|item| item.score >= settings().min_score));
+    }
+
+    #[test]
+    fn language_editions_need_an_explicit_marker() {
+        assert_eq!(
+            variant_word_in_title("Carolus Rex (English)"),
+            Some("English".into())
+        );
+        assert_eq!(
+            variant_word_in_title("Carolus Rex [Swedish]"),
+            Some("Swedish".into())
+        );
+        // A trailing packaging note does not hide the language next to it.
+        assert_eq!(
+            variant_word_in_title("Carolus Rex (English) [Remastered]"),
+            Some("English".into())
+        );
+        // A language word in the album title itself is not an edition marker.
+        assert_eq!(variant_word_in_title("English Settlement"), None);
+        // Country editions are the same-language album, not a translation.
+        assert_eq!(variant_word_in_title("Album (Japanese Edition)"), None);
+        assert_eq!(
+            language_version("English version, bonus version"),
+            Some("English".into())
+        );
+        assert_eq!(language_version("Japanese edition"), None);
+        assert_eq!(language_version("Remastered"), None);
+    }
+
+    #[test]
+    fn carolus_rex_gets_one_row_per_language() {
+        let group: ReleaseGroupItem = serde_json::from_str(
+            r#"{
+              "id": "rg-carolus", "title": "Carolus Rex",
+              "first-release-date": "2012-05-22",
+              "artist-credit": [{ "name": "Sabaton" }],
+              "releases": [
+                { "id": "a", "title": "Carolus Rex" },
+                { "id": "b", "title": "Carolus Rex (English)" },
+                { "id": "c", "title": "Carolus Rex (Swedish)" }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let tags = group_variant_tags(&group);
+        assert_eq!(tags, ["English", "Swedish"]);
+
+        let pressings: ReleaseSearchResponse = serde_json::from_str(
+            r#"{
+              "releases": [
+                { "id": "swedish", "title": "Carolus Rex", "disambiguation": "Swedish version",
+                  "country": "XW", "date": "2012-05-25", "status": "Official" },
+                { "id": "english", "title": "Carolus Rex", "disambiguation": "English version",
+                  "country": "CA", "date": "2012-05-25", "status": "Official" },
+                { "id": "swedish-2022", "title": "Carolus Rex (Swedish)",
+                  "disambiguation": "10th Anniversary Edition",
+                  "country": "XW", "date": "2022-05-24", "status": "Official" },
+                { "id": "english-2022", "title": "Carolus Rex (English)",
+                  "disambiguation": "10th Anniversary Edition",
+                  "country": "XW", "date": "2022-05-24", "status": "Official" }
+              ]
+            }"#,
+        )
+        .unwrap();
+
+        let editions = edition_entries(&group, &tags, &pressings.releases, &settings());
+        assert_eq!(editions.len(), 2, "one row per language, no base duplicate");
+        let variants: Vec<&str> = editions
+            .iter()
+            .filter_map(|e| e.variant.as_deref())
+            .collect();
+        assert_eq!(variants, ["English", "Swedish"]);
+        // The original 2012 edition wins over the 2022 reissue.
+        assert_eq!(editions[0].release_id.as_deref(), Some("english"));
+        assert_eq!(editions[1].release_id.as_deref(), Some("swedish"));
+
+        let items = discography(editions, &settings(), "Sabaton");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].variant.as_deref(), Some("English"));
+        assert_eq!(items[1].variant.as_deref(), Some("Swedish"));
+        assert!(items.iter().all(|item| item.release_id.is_some()));
+    }
+
+    #[test]
+    fn a_single_language_or_country_edition_does_not_split_the_album() {
+        let group: ReleaseGroupItem = serde_json::from_str(
+            r#"{
+              "id": "rg", "title": "Album", "first-release-date": "2001",
+              "artist-credit": [{ "name": "Band" }],
+              "releases": [
+                { "id": "a", "title": "Album" },
+                { "id": "b", "title": "Album (English)" },
+                { "id": "c", "title": "Album", "disambiguation": "Japanese edition" }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let tags = group_variant_tags(&group);
+        assert_eq!(tags, ["English"]);
+        assert!(
+            tags.len() < MIN_VARIANT_TAGS,
+            "one tagged pressing is still the same album row"
+        );
     }
 
     const PRESSINGS_JSON: &str = r#"{
@@ -1887,11 +2578,60 @@ mod tests {
         panic!("MusicBrainz stayed unavailable for {path}");
     }
 
+    /// Fetch release groups with their pressings embedded.
+    fn live_groups(
+        client: &reqwest::blocking::Client,
+        lucene: &str,
+        limit: usize,
+    ) -> Vec<ReleaseGroupItem> {
+        std::thread::sleep(Duration::from_millis(1100));
+        let resp: ReleaseGroupSearchResponse = serde_json::from_str(&live_get(
+            client,
+            &format!(
+                "release-group?query={}&inc=releases&limit={}&fmt=json",
+                urlencoding::encode(lucene),
+                limit
+            ),
+        ))
+        .unwrap();
+        resp.release_groups
+    }
+
+    /// Expand language editions the same way `MusicBrainz::expand_groups` does.
+    fn live_entries(
+        client: &reqwest::blocking::Client,
+        groups: Vec<ReleaseGroupItem>,
+        settings: &SearchSettings,
+    ) -> Vec<AlbumEntry> {
+        let mut entries = Vec::new();
+        let mut inspected = 0;
+        for group in groups {
+            let tags = group_variant_tags(&group);
+            if tags.len() >= MIN_VARIANT_TAGS && inspected < MAX_VARIANT_LOOKUPS {
+                inspected += 1;
+                std::thread::sleep(Duration::from_millis(1100));
+                let pressings: ReleaseSearchResponse = serde_json::from_str(&live_get(
+                    client,
+                    &format!("release?release-group={}&limit=100&fmt=json", group.id),
+                ))
+                .unwrap();
+                let editions = edition_entries(&group, &tags, &pressings.releases, settings);
+                if !editions.is_empty() {
+                    entries.extend(editions);
+                    continue;
+                }
+            }
+            entries.push(AlbumEntry::from_group(group));
+        }
+        entries
+    }
+
     /// The same plan the app uses: resolve the artist, then browse or search
-    /// their release groups.
+    /// their release groups, expanding language editions.
     fn live_search(client: &reqwest::blocking::Client, query: &str) -> Vec<ReleaseSuggestion> {
         let settings = settings();
         let lucene = free_query(query).unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(1100));
         let artists: ArtistSearchResponse = serde_json::from_str(&live_get(
             client,
             &format!(
@@ -1901,54 +2641,46 @@ mod tests {
         ))
         .unwrap();
 
-        let typed = words(query);
-        for artist in artists.artists {
-            if artist.score.unwrap_or(0) < ARTIST_MATCH_SCORE {
-                continue;
+        match plan_from_artists(artists.artists, &words(query)) {
+            QueryPlan::Discography {
+                artist_id,
+                artist_name,
+            } => {
+                let lucene = build_discography_query(&artist_id, &settings);
+                let groups = live_groups(client, &lucene, settings.discography_limit);
+                let entries = live_entries(client, groups, &settings);
+                let items = discography(entries, &settings, &artist_name);
+                if items.is_empty() {
+                    // The text may be an album title that is also an artist name.
+                    let lucene = build_free_text_query(query, &settings);
+                    let groups = live_groups(client, &lucene, settings.fetch_limit);
+                    let entries = live_entries(client, groups, &settings);
+                    rank_free_text(entries, &settings, query)
+                } else {
+                    items
+                }
             }
-            let Some(rest) = subtract_words(&typed, &artist.name) else {
-                continue;
-            };
-            std::thread::sleep(Duration::from_millis(1100));
-            return if rest.is_empty() {
-                let lucene = build_discography_query(&artist.id, &settings);
-                let groups: ReleaseGroupSearchResponse = serde_json::from_str(&live_get(
-                    client,
-                    &format!(
-                        "release-group?query={}&limit={}&fmt=json",
-                        urlencoding::encode(&lucene),
-                        settings.discography_limit
-                    ),
-                ))
-                .unwrap();
-                discography(groups.release_groups, &settings, &artist.name)
-            } else {
-                let album = rest.join(" ");
-                let lucene = build_artist_album_query(&artist.id, &album, &settings);
-                let groups: ReleaseGroupSearchResponse = serde_json::from_str(&live_get(
-                    client,
-                    &format!(
-                        "release-group?query={}&limit={}&fmt=json",
-                        urlencoding::encode(&lucene),
-                        settings.fetch_limit
-                    ),
-                ))
-                .unwrap();
-                rank_groups(groups.release_groups, &settings, Some(&album))
-            };
+            QueryPlan::ArtistAlbum { artist_id, album } => {
+                let lucene = build_artist_album_query(&artist_id, &album, &settings);
+                let groups = live_groups(client, &lucene, settings.fetch_limit);
+                let entries = live_entries(client, groups, &settings);
+                let items = rank_groups(entries, &settings, Some(&album));
+                if items.is_empty() {
+                    let lucene = build_free_text_query(query, &settings);
+                    let groups = live_groups(client, &lucene, settings.fetch_limit);
+                    let entries = live_entries(client, groups, &settings);
+                    rank_free_text(entries, &settings, query)
+                } else {
+                    items
+                }
+            }
+            QueryPlan::FreeText => {
+                let lucene = build_free_text_query(query, &settings);
+                let groups = live_groups(client, &lucene, settings.fetch_limit);
+                let entries = live_entries(client, groups, &settings);
+                rank_free_text(entries, &settings, query)
+            }
         }
-
-        let lucene = build_free_text_query(query, &settings);
-        let groups: ReleaseGroupSearchResponse = serde_json::from_str(&live_get(
-            client,
-            &format!(
-                "release-group?query={}&limit={}&fmt=json",
-                urlencoding::encode(&lucene),
-                settings.fetch_limit
-            ),
-        ))
-        .unwrap();
-        rank_groups(groups.release_groups, &settings, None)
     }
 
     /// Live probe against the real MusicBrainz API. Run with:
@@ -1961,33 +2693,121 @@ mod tests {
             ("Insomnium", "Anno 1696"),
             ("Insomnium Anno 1696", "Anno 1696"),
             ("Black Sabbath", "Paranoid"),
+            ("Sabaton", "Carolus Rex"),
+            ("carolus rex", "Carolus Rex"),
             ("Huun Huur Tu", "The Orphan's Lament"),
             ("chthonic", "Seediq Bale"),
+            ("AC/DC Back in Black", "Back in Black"),
+            ("The Beatles Abbey Road", "Abbey Road"),
+            (
+                "Guns N' Roses Appetite for Destruction",
+                "Appetite for Destruction",
+            ),
+            ("Sigur Rós", "Ágætis byrjun"),
+            ("Motörhead", "Ace of Spades"),
+            ("Motorhead", "Ace of Spades"),
+            ("Rammstein", "Mutter"),
+            ("Björk Homogenic", "Homogenic"),
+            ("Björk", "Homogenic"),
+            ("Queen", "A Night at the Opera"),
+            ("Queen A Night at the Opera", "A Night at the Opera"),
+            ("The Beatles", "Abbey Road"),
         ];
 
         for (query, expected) in cases {
             let items = live_search(&client, query);
             println!("\n{query} -> {} album(s)", items.len());
-            for item in items.iter().take(20) {
+            for item in items.iter().take(25) {
                 println!(
-                    "  {} — {} ({})",
+                    "  {} — {} ({}){}",
                     item.artist,
                     item.title,
-                    item.date.clone().unwrap_or_else(|| "????".into())
+                    item.date.clone().unwrap_or_else(|| "????".into()),
+                    item.variant
+                        .as_ref()
+                        .map(|variant| format!(" [{variant}]"))
+                        .unwrap_or_default()
                 );
             }
             assert!(
                 items.iter().any(|item| item.title == expected),
                 "{query}: expected \"{expected}\" in the results"
             );
-            if query == "Insomnium" || query == "Black Sabbath" {
+            if query == "Insomnium" || query == "Black Sabbath" || query == "Sabaton" {
                 assert!(
                     items.len() > settings().max_results,
                     "{query}: a discography must exceed the text-search cap"
                 );
             }
+            if query == "AC/DC Back in Black" {
+                let first = &items[0];
+                assert_eq!(first.title, "Back in Black", "the real record comes first");
+                assert_eq!(first.artist, "AC/DC", "the tribute band does not win");
+            }
+            if query == "Sabaton" || query == "carolus rex" {
+                let variants: Vec<&str> = items
+                    .iter()
+                    .filter(|item| item.title == "Carolus Rex")
+                    .filter_map(|item| item.variant.as_deref())
+                    .collect();
+                assert!(
+                    variants.contains(&"English") && variants.contains(&"Swedish"),
+                    "{query}: expected English and Swedish editions, got {variants:?}"
+                );
+            }
             std::thread::sleep(Duration::from_millis(1200));
         }
+    }
+
+    /// Live probe for language editions: Sabaton's *Carolus Rex* exists in
+    /// Swedish and English but MusicBrainz keeps both in one release group.
+    /// `cargo test live_variant_probe -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_variant_probe() {
+        let client = live_client();
+        let settings = settings();
+        std::thread::sleep(Duration::from_millis(1100));
+        let artists: ArtistSearchResponse = serde_json::from_str(&live_get(
+            &client,
+            &format!(
+                "artist?query={}&limit=1&fmt=json",
+                urlencoding::encode("Sabaton")
+            ),
+        ))
+        .unwrap();
+        let artist = artists.artists.into_iter().next().expect("Sabaton");
+
+        let groups = live_groups(
+            &client,
+            &build_discography_query(&artist.id, &settings),
+            settings.discography_limit,
+        );
+        let group = groups
+            .into_iter()
+            .find(|group| group.title == "Carolus Rex")
+            .expect("Carolus Rex in Sabaton's discography");
+
+        let tags = group_variant_tags(&group);
+        println!("Carolus Rex embedded releases: {:?}", tags);
+        assert!(tags.contains(&"English".to_string()));
+        assert!(tags.contains(&"Swedish".to_string()));
+
+        std::thread::sleep(Duration::from_millis(1100));
+        let pressings: ReleaseSearchResponse = serde_json::from_str(&live_get(
+            &client,
+            &format!("release?release-group={}&limit=100&fmt=json", group.id),
+        ))
+        .unwrap();
+        let editions = edition_entries(&group, &tags, &pressings.releases, &settings);
+        for edition in &editions {
+            println!(
+                "  variant={:?} release={:?} date={:?}",
+                edition.variant, edition.release_id, edition.date
+            );
+        }
+        assert_eq!(editions.len(), 2, "one row per language");
+        assert!(editions.iter().all(|edition| edition.release_id.is_some()));
     }
 
     /// Live probe for picking a pressing and reading its tracklist.

@@ -83,15 +83,34 @@ reports on the `tools-progress` event.
   tracklist.
 - Typed text is first checked against the artist index (unfielded, so
   `Insomnium Anno 1696` still resolves). A hit counts only when the relevance is
-  at least 90 and every word of the artist name appears in the query, which
-  keeps tribute acts and same-named artists out.
+  at least 90 and every word of the artist name appears in the query. When words
+  remain, the artist's name must come first, so a band literally called
+  "Back in Black" cannot hijack `AC/DC Back in Black`.
+- Accents are folded when comparing names, so `Motorhead` finds `Motörhead` and
+  `Sigur Ros` finds `Sigur Rós`.
 - An artist-only query lists that artist's discography by `arid`, skipping
   compilations, live records and remixes, sorted by first release date and
-  deduplicated by title (the earliest edition wins). Leftover words after the
-  artist name become the album filter (`arid:<id> AND releasegroup:(...)`).
+  deduplicated by title and edition (the earliest edition wins). Those secondary
+  types are excluded in the query itself: MusicBrainz scores them above studio
+  albums, and they would otherwise fill the 100-result window (Motörhead's first
+  page was almost all compilations, with *Ace of Spades* missing). Leftover
+  words after the artist name become the album filter
+  (`arid:<id> AND releasegroup:(...)`).
+- Language editions get their own row. When the pressings embedded in a group
+  advertise a language ("Carolus Rex (English)", "(Swedish)", or a
+  `disambiguation` such as "English version"), the group is expanded into one
+  row per language; the earliest pressing of that language is selected at
+  lookup time and carried as `release_id`, so downloading an edition skips
+  group resolution. Sabaton's *Carolus Rex* therefore lists Swedish and English
+  separately.
 - Free-text queries split words on hyphens and dashes instead of escaping them,
   because MusicBrainz stores `Huun‐Huur‐Tu` with a Unicode hyphen; apostrophes
-  stay inside words (`Orphan's`).
+  stay inside words (`Orphan's`). Whole-text results put first any album whose
+  artist is named in the query, so `AC/DC Back in Black` ranks the real record
+  above the tribute albums.
+- When the text resolves to an artist but their discography is empty (an album
+  title that is also an artist's name, such as `carolus rex`), the lookup falls
+  back to the free-text index instead of showing nothing.
 - Unified mode never auto-downloads the first hit for an artist-only query; it
   asks the user to pick an album from the list instead.
 - Interactive autocomplete: 180 ms debounce, 2-character minimum, 8 s deadline,
@@ -200,8 +219,9 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 Working and verified end to end:
 
 - Album search through the release-group index: one entry per album, full
-  artist discographies (up to `discography_limit`), hyphen/apostrophe name
-  variants, and a pressing resolved only at download time.
+  artist discographies (up to `discography_limit`), hyphen/apostrophe/accent
+  name variants, language editions as separate rows, and a pressing resolved
+  only at download time (or taken from the picked edition).
 - Split and unified lookup modes, with the choice persisted across launches.
 - Full download with correct tags, Opus output by default, `N. Title` file
   naming, and skip-on-rerun.
@@ -227,10 +247,12 @@ Working and verified end to end:
   page scroll.
 - Unit tests cover config defaults/clamping, checksum parsing, read-only update
   detection, archive extraction and sanitizing.
-- Checks: `cargo test` → 56 passed, 3 ignored; `cargo clippy --all-targets -- -D
+- Checks: `cargo test` → 63 passed, 4 ignored; `cargo clippy --all-targets -- -D
   warnings`, `cargo fmt --check` and `node --check src/frontend/main.js` clean.
 - Ignored live probes exercise `Black Sabbath`, `Insomnium` / `Anno 1696`,
-  `Huun Huur Tu`, `chthonic` and `Radiohead OK Computer` against the real API.
+  `Sabaton` and `carolus rex` (both *Carolus Rex* editions), `Huun Huur Tu`,
+  `chthonic`, `AC/DC`, `The Beatles`, `Guns N' Roses`, `Sigur Rós`, `Motörhead` /
+  `Motorhead`, `Rammstein`, `Björk`, and `Queen` against the real API.
 - Release build and a startup smoke test completed.
 - Signed `cargo tauri build` produced the MSI and NSIS installers plus both
   updater `.sig` files.
@@ -242,9 +264,11 @@ Working and verified end to end:
 - **Window dragging works** — `core:window:allow-start-dragging` granted so the
   custom titlebar can move the window.
 - The metadata, lyrics, cover-art and self-update work is merged at `f5e64f9`;
-  the UI polish (themes, settings drawer, centered layout, drag fix) is merged
-  after it. The working tree is clean except for untracked local-only folders
-  (`lyrics-embedder/` and `.agents/skills/`).
+  the UI polish (themes, settings drawer, centered layout, drag fix) follows.
+  The release-group lookup and language-edition work follows on `master`.
+  Locally, `.gitignore` ignores the installed agent skills under
+  `.agents/skills/` (uncommitted) and `lyrics-embedder/` is untracked; neither is
+  part of the app.
 
 ## Before publishing
 

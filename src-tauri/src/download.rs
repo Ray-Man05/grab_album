@@ -208,7 +208,10 @@ pub async fn download(
         )
     })?;
 
-    download_release_group(app, mb, best.id, cover_art).await
+    match best.release_id {
+        Some(release_id) => download_release(app, mb, release_id, cover_art).await,
+        None => download_release_group(app, mb, best.id, cover_art).await,
+    }
 }
 
 /// Download the best pressing of an album (release group) the caller picked.
