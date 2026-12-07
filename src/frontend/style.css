@@ -496,7 +496,7 @@ input.error-input {
   top: 0;
   left: 0;
   z-index: 900;
-  max-height: 260px;
+  max-height: 300px;
   overflow-y: auto;
   list-style: none;
   background: var(--surface);

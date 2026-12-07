@@ -190,13 +190,14 @@ pub async fn download(
     app: AppHandle,
     mb: MusicBrainz,
     artist: String,
+    artist_id: Option<String>,
     album: String,
     cover_art: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     emit(&app, "lookup", 0, 0, "Searching MusicBrainz…");
 
     let suggestions = mb
-        .search_releases(&artist, &album)
+        .search_releases(&artist, artist_id.as_deref(), &album)
         .await
         .map_err(|e| format!("MusicBrainz search failed: {e}"))?;
 
@@ -207,11 +208,26 @@ pub async fn download(
         )
     })?;
 
-    download_release(app, mb, best.id, cover_art).await
+    download_release_group(app, mb, best.id, cover_art).await
 }
 
-/// Download a release the caller has already chosen (an autocomplete pick, or
-/// the best hit for a unified free-text query). Skips the second search.
+/// Download the best pressing of an album (release group) the caller picked.
+pub async fn download_release_group(
+    app: AppHandle,
+    mb: MusicBrainz,
+    release_group: String,
+    cover_art: Option<bool>,
+) -> Result<DownloadSummary, String> {
+    emit(&app, "lookup", 0, 0, "Choosing the best edition…");
+    let mbid = mb
+        .resolve_release(&release_group)
+        .await
+        .map_err(|e| format!("Could not resolve that album: {e}"))?;
+    download_release(app, mb, mbid, cover_art).await
+}
+
+/// Download one specific MusicBrainz release (a pressing chosen by
+/// `resolve_release`), writing the folder and every track.
 pub async fn download_release(
     app: AppHandle,
     mb: MusicBrainz,

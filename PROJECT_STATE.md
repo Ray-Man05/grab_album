@@ -41,7 +41,8 @@ src-tauri/config.toml  tunable defaults
 
 ## Download pipeline
 
-- `lookup` — MusicBrainz search; the first deduped result wins.
+- `lookup` — MusicBrainz search over release groups; clicking a suggestion (or
+  the first ranked hit) resolves the album's pressing and then its tracklist.
 - `plan` — release details give the ordered tracklist.
 - `track` / `skip` / `track-done` / `track-error` — per-track work.
   Existing files are skipped, so re-running an album is cheap.
@@ -76,10 +77,23 @@ reports on the `tools-progress` event.
 
 - Official albums only (`primarytype:album AND status:official`), filtered
   before the request.
-- Pressings collapse to one entry per release group, preferring
-  `US → GB → XW → XE`, then the earliest date, then the smallest tracklist.
-- Unified mode sends the whole box as unfielded Lucene terms, so artist and
-  album words can appear in any order; the same filters and dedupe apply.
+- Searches use the **release-group** index, so an album appears once no matter
+  how many pressings exist. The pressing is chosen only when the user downloads:
+  preferring `US → GB → XW → XE`, then the earliest date, then the smallest
+  tracklist.
+- Typed text is first checked against the artist index (unfielded, so
+  `Insomnium Anno 1696` still resolves). A hit counts only when the relevance is
+  at least 90 and every word of the artist name appears in the query, which
+  keeps tribute acts and same-named artists out.
+- An artist-only query lists that artist's discography by `arid`, skipping
+  compilations, live records and remixes, sorted by first release date and
+  deduplicated by title (the earliest edition wins). Leftover words after the
+  artist name become the album filter (`arid:<id> AND releasegroup:(...)`).
+- Free-text queries split words on hyphens and dashes instead of escaping them,
+  because MusicBrainz stores `Huun‐Huur‐Tu` with a Unicode hyphen; apostrophes
+  stay inside words (`Orphan's`).
+- Unified mode never auto-downloads the first hit for an artist-only query; it
+  asks the user to pick an album from the list instead.
 - Interactive autocomplete: 180 ms debounce, 2-character minimum, 8 s deadline,
   3 attempts, 1 req/s throttle, 600 s response cache.
 - Stale requests are abandoned on the next keystroke.
@@ -95,9 +109,10 @@ A user can copy it to:
 - Linux: `~/.config/download-album/config.toml`
 
 Keys missing from the user file fall back to the embedded values. Values are
-clamped to safe ranges. Settings cover fetch/show limits, score threshold,
-filters, preferred countries, debounce/min chars, cache TTL, retry/deadline,
-network throttling, and the output audio format.
+clamped to safe ranges. Settings cover fetch/show limits, the artist
+`discography_limit`, score threshold, filters, preferred countries,
+debounce/min chars, cache TTL, retry/deadline, network throttling, and the
+output audio format.
 
 `[download] format` selects the codec/container: `opus` (default), `mp3`,
 `m4a`, `aac`, `alac`, `flac`, `vorbis`, or `wav`. Opus is the highest-quality
@@ -184,7 +199,9 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 
 Working and verified end to end:
 
-- Album search, dedupe, caching, stale-request cancellation.
+- Album search through the release-group index: one entry per album, full
+  artist discographies (up to `discography_limit`), hyphen/apostrophe name
+  variants, and a pressing resolved only at download time.
 - Split and unified lookup modes, with the choice persisted across launches.
 - Full download with correct tags, Opus output by default, `N. Title` file
   naming, and skip-on-rerun.
@@ -210,8 +227,11 @@ Working and verified end to end:
   page scroll.
 - Unit tests cover config defaults/clamping, checksum parsing, read-only update
   detection, archive extraction and sanitizing.
-- Checks: `cargo test` → 53 passed, 3 ignored; `cargo clippy --all-targets -- -D
+- Checks: `cargo test` → 56 passed, 3 ignored; `cargo clippy --all-targets -- -D
   warnings`, `cargo fmt --check` and `node --check src/frontend/main.js` clean.
+- Ignored live probes exercise `Black Sabbath`, `Insomnium` / `Anno 1696`,
+  `Huun Huur Tu`, `chthonic` and `Radiohead OK Computer` against the real API.
+- Release build and a startup smoke test completed.
 - Signed `cargo tauri build` produced the MSI and NSIS installers plus both
   updater `.sig` files.
 - Windows smoke tests: startup tool check, managed yt-dlp download (23.6 MB),

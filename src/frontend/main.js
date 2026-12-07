@@ -162,7 +162,6 @@
   // fallbacks until the bridge answers.
   let suggestDebounce = 120;
   let suggestMinChars = 2;
-  let suggestMaxResults = 8;
 
   /**
    * Place a fixed-position dropdown right under its input, flipping above it
@@ -185,7 +184,7 @@
 
     list.style.width = `${rect.width}px`;
     list.style.left = `${rect.left}px`;
-    list.style.maxHeight = `${Math.min(260, available - 8)}px`;
+    list.style.maxHeight = `${Math.min(300, available - 8)}px`;
     if (flip) {
       list.style.top = "auto";
       list.style.bottom = `${window.innerHeight - rect.top + gap}px`;
@@ -349,11 +348,15 @@
   // backspacing into one, or refocusing the field can be answered locally
   // before a request goes out.
   const CACHE_LIMIT = 40;
-  const albumCache = new Map(); // "<artist>\u0000<album>" -> { artist, album, items }
+  const albumCache = new Map(); // "<artist>\u0000<artist id>\u0000<album>" -> { artist, album, items }
   const artistCache = new Map(); // "<artist>" -> suggestions
   const queryCache = new Map(); // "<free text>" -> suggestions
   let selectedRelease = null;
   let selectedLabel = "";
+  let selectedAlbum = null;
+  let selectedAlbumLabel = "";
+  let selectedArtistId = "";
+  let selectedArtistName = "";
 
   function normalize(value) {
     return String(value ?? "")
@@ -362,8 +365,8 @@
       .toLowerCase();
   }
 
-  function cacheKey(artist, album) {
-    return `${normalize(artist)}\u0000${normalize(album)}`;
+  function cacheKey(artist, album, artistId = "") {
+    return `${normalize(artist)}\u0000${artistId}\u0000${normalize(album)}`;
   }
 
   function trimCache(map) {
@@ -372,10 +375,10 @@
     }
   }
 
-  function rememberAlbum(artist, album, items) {
-    const key = cacheKey(artist, album);
+  function rememberAlbum(artist, album, artistId, items) {
+    const key = cacheKey(artist, album, artistId);
     albumCache.delete(key);
-    albumCache.set(key, { artist, album, items });
+    albumCache.set(key, { artist, album, artistId, items });
     trimCache(albumCache);
   }
 
@@ -483,15 +486,18 @@
         }
       }
     }
-    return items.length ? items.slice(0, suggestMaxResults) : null;
+    return items.length ? items : null;
   }
 
   function albumMeta(release) {
     const year = release.date ? release.date.slice(0, 4) : "";
-    const tracks = release.track_count ? `${release.track_count} tracks` : "";
-    // A collapsed entry is one pressing; the artist + year + size is enough to
-    // tell albums apart without repeating everything MusicBrainz knows.
-    return [release.artist, year, tracks].filter(Boolean).join(" · ");
+    // Albums from an artist listing have no pressing details, but compilations
+    // and live records are worth calling out so two same-named entries differ.
+    const kind =
+      Array.isArray(release.secondary_types) && release.secondary_types.length
+        ? release.secondary_types.join(", ")
+        : "";
+    return [release.artist, year, kind].filter(Boolean).join(" · ");
   }
 
   function renderAlbumSuggestions(releases) {
@@ -508,6 +514,8 @@
         if (!artistInput.value.trim() && release.artist) {
           artistInput.value = release.artist;
         }
+        selectedAlbum = release;
+        selectedAlbumLabel = release.title;
         clearErrors();
       }
     );
@@ -546,6 +554,10 @@
       })),
       (artist) => {
         artistInput.value = artist.name;
+        selectedArtistId = artist.id;
+        selectedArtistName = artist.name;
+        selectedAlbum = null;
+        selectedAlbumLabel = "";
         clearErrors();
         albumInput.focus();
       }
@@ -615,7 +627,7 @@
     }
 
     // Exact hit: answer from memory, no request at all.
-    const exact = albumCache.get(cacheKey(artist, trimmed));
+    const exact = albumCache.get(cacheKey(artist, trimmed, selectedArtistId));
     if (exact) {
       setInputBusy(albumInput, albumSpinner, false);
       renderAlbumSuggestions(exact.items);
@@ -632,9 +644,13 @@
     setInputBusy(albumInput, albumSpinner, true);
 
     try {
-      const releases = await invoke("search_albums", { artist, album: trimmed });
+      const releases = await invoke("search_albums", {
+        artist,
+        album: trimmed,
+        artistId: selectedArtistId,
+      });
       if (token !== albumReq) return;
-      rememberAlbum(artist, trimmed, releases);
+      rememberAlbum(artist, trimmed, selectedArtistId, releases);
       renderAlbumSuggestions(releases);
     } catch (err) {
       if (token === albumReq) {
@@ -704,8 +720,6 @@
         if (Number.isFinite(debounce)) suggestDebounce = Math.max(0, debounce);
         const minChars = Number(config.min_chars);
         if (Number.isFinite(minChars)) suggestMinChars = Math.max(1, minChars);
-        const maxResults = Number(config.max_results);
-        if (Number.isFinite(maxResults)) suggestMaxResults = Math.max(1, maxResults);
       }
     } catch (err) {
       log(`search settings unavailable, using defaults: ${err}`);
@@ -722,6 +736,17 @@
     const token = ++artistReq;
     const query = artistInput.value;
     const normalized = normalize(query);
+    if (normalize(selectedArtistName) !== normalized) {
+      selectedArtistId = "";
+      selectedArtistName = "";
+    }
+    if (
+      selectedAlbum &&
+      normalize(artistInput.value) !== normalize(selectedAlbum.artist)
+    ) {
+      selectedAlbum = null;
+      selectedAlbumLabel = "";
+    }
     const cached = artistCache.get(normalized);
     if (cached) {
       renderArtistSuggestions(cached);
@@ -751,7 +776,11 @@
     const token = ++albumReq;
     const artist = artistInput.value;
     const album = albumInput.value;
-    const cached = albumCache.get(cacheKey(artist, album));
+    if (selectedAlbum && normalize(album) !== normalize(selectedAlbumLabel)) {
+      selectedAlbum = null;
+      selectedAlbumLabel = "";
+    }
+    const cached = albumCache.get(cacheKey(artist, album, selectedArtistId));
     if (cached) {
       renderAlbumSuggestions(cached.items);
       setInputBusy(albumInput, albumSpinner, false);
@@ -881,6 +910,8 @@
     unifiedToggle.checked = unified;
     selectedRelease = null;
     selectedLabel = "";
+    selectedAlbum = null;
+    selectedAlbumLabel = "";
     hideSuggestions();
     clearErrors();
 
@@ -1258,7 +1289,7 @@
       let summary;
       if (unifiedMode) {
         if (selectedRelease && normalize(query) === normalize(selectedLabel)) {
-          summary = await invoke("download_album_release", {
+          summary = await invoke("download_album_group", {
             mbid: selectedRelease.id,
             coverArt,
           });
@@ -1266,7 +1297,18 @@
           summary = await invoke("download_album_combined", { query, coverArt });
         }
       } else {
-        summary = await invoke("download_album", { artist, album, coverArt });
+        const picked =
+          selectedAlbum && normalize(album) === normalize(selectedAlbumLabel)
+            ? selectedAlbum
+            : null;
+        summary = picked
+          ? await invoke("download_album_group", { mbid: picked.id, coverArt })
+          : await invoke("download_album", {
+              artist,
+              album,
+              artistId: selectedArtistId || null,
+              coverArt,
+            });
       }
       lastDestination = summary.destination || "";
       const failed = Array.isArray(summary.failed) ? summary.failed : [];

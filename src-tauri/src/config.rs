@@ -65,6 +65,8 @@ pub struct SearchSettings {
     pub fetch_limit: usize,
     /// Suggestions handed to the dropdown.
     pub max_results: usize,
+    /// Albums returned when the query is an artist name (their discography).
+    pub discography_limit: usize,
     /// Minimum MusicBrainz relevance score (0-100).
     pub min_score: i32,
     /// Release types to accept, e.g. ["album"].
@@ -262,6 +264,7 @@ impl Settings {
         let s = &mut self.search;
         s.fetch_limit = s.fetch_limit.clamp(1, 100);
         s.max_results = s.max_results.clamp(1, 25);
+        s.discography_limit = s.discography_limit.clamp(1, 100);
         s.min_score = s.min_score.clamp(0, 100);
         s.debounce_ms = s.debounce_ms.clamp(0, 2_000);
         s.min_chars = s.min_chars.clamp(1, 10);
@@ -371,6 +374,7 @@ mod tests {
             ["US", "GB", "XW", "XE"]
         );
         assert!(settings.search.max_results <= settings.search.fetch_limit);
+        assert_eq!(settings.search.discography_limit, 100);
         assert!(settings.network.min_interval_ms >= 1_000);
         assert_eq!(settings.download.format, "opus");
         assert!(settings.lyrics.enabled);
@@ -517,6 +521,7 @@ mod tests {
         let mut settings: Settings = toml::from_str(EMBEDDED).unwrap();
         settings.search.fetch_limit = 900;
         settings.search.max_results = 500;
+        settings.search.discography_limit = 9000;
         settings.search.min_chars = 0;
         settings.search.attempts = 0;
         settings.search.deadline_secs = 0;
@@ -528,6 +533,7 @@ mod tests {
 
         assert_eq!(settings.search.fetch_limit, 100);
         assert_eq!(settings.search.max_results, 25);
+        assert_eq!(settings.search.discography_limit, 100);
         assert_eq!(settings.search.min_chars, 1);
         assert_eq!(settings.search.attempts, 1);
         assert_eq!(settings.search.deadline_secs, 1);

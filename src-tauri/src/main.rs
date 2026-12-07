@@ -48,10 +48,11 @@ fn download_config() -> DownloadConfig {
 async fn search_albums(
     state: State<'_, MbState>,
     artist: String,
+    artist_id: Option<String>,
     album: String,
 ) -> Result<Vec<ReleaseSuggestion>, String> {
     let mb = client(&state)?;
-    mb.search_releases(&artist, &album)
+    mb.search_releases(&artist, artist_id.as_deref(), &album)
         .await
         .map_err(|e| format!("MusicBrainz search failed: {e}"))
 }
@@ -107,6 +108,7 @@ async fn download_album(
     app: AppHandle,
     state: State<'_, MbState>,
     artist: String,
+    artist_id: Option<String>,
     album: String,
     cover_art: Option<bool>,
 ) -> Result<DownloadSummary, String> {
@@ -116,12 +118,12 @@ async fn download_album(
         return Err("Please enter both an artist and an album.".into());
     }
     let mb = client(&state)?;
-    download::download(app, mb, artist, album, cover_art).await
+    download::download(app, mb, artist, artist_id, album, cover_art).await
 }
 
-/// Download a release the UI already picked from the unified dropdown.
+/// Download an album the UI already picked from the unified dropdown.
 #[command]
-async fn download_album_release(
+async fn download_album_group(
     app: AppHandle,
     state: State<'_, MbState>,
     mbid: String,
@@ -129,10 +131,10 @@ async fn download_album_release(
 ) -> Result<DownloadSummary, String> {
     let mbid = mbid.trim().to_string();
     if mbid.is_empty() {
-        return Err("No release selected.".into());
+        return Err("No album selected.".into());
     }
     let mb = client(&state)?;
-    download::download_release(app, mb, mbid, cover_art).await
+    download::download_release_group(app, mb, mbid, cover_art).await
 }
 
 /// Resolve a free-text artist/album query, then download the best match.
@@ -148,14 +150,8 @@ async fn download_album_combined(
         return Err("Enter an artist and album.".into());
     }
     let mb = client(&state)?;
-    let best = mb
-        .search_releases_combined(&query)
-        .await
-        .map_err(|e| format!("MusicBrainz search failed: {e}"))?
-        .into_iter()
-        .next()
-        .ok_or_else(|| format!("No release found on MusicBrainz for \"{query}\"."))?;
-    download::download_release(app, mb, best.id, cover_art).await
+    let best = mb.choose_combined_target(&query).await?;
+    download::download_release_group(app, mb, best.id, cover_art).await
 }
 
 /// Report whether yt-dlp/ffmpeg were found, for the UI status line.
@@ -319,7 +315,7 @@ fn main() {
             install_app_update,
             open_folder,
             download_album,
-            download_album_release,
+            download_album_group,
             download_album_combined,
             search_albums,
             search_albums_combined,

@@ -46,8 +46,12 @@ update_interval_hours = 24
 # choose the best one from.
 fetch_limit = 40
 
-# Suggestions shown in the dropdown.
+# Suggestions shown in the dropdown for a text search.
 max_results = 8
+
+# Albums shown when the typed text is only an artist name. The dropdown
+# scrolls, so a full discography fits without truncating it to max_results.
+discography_limit = 100
 
 # Drop low-confidence hits (MusicBrainz scores every result 0-100).
 min_score = 60
