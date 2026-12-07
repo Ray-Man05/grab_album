@@ -272,32 +272,34 @@ Working and verified end to end:
 
 ## Release readiness
 
-The repository and first release are prepared:
+The repository and first public release are live:
 
 - Remote: `Ray-Man05/grab_album` (public).
-- Updater endpoint: `https://github.com/Ray-Man05/grab_album/releases/latest/download/latest.json`.
+- First release: [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0)
+  with the portable `grab_album.exe`, MSI/NSIS installers, AppImage/deb/rpm,
+  macOS universal DMG, `.sig` files and `latest.json`.
+- Updater endpoint: `https://github.com/Ray-Man05/grab_album/releases/latest/download/latest.json`
+  (verified public, HTTP 200).
+- Portable download:
+  `https://github.com/Ray-Man05/grab_album/releases/latest/download/grab_album.exe`
+  (verified public, HTTP 200).
 - Signing keypair: `%USERPROFILE%\.tauri\grab_album.key` (+ `.pub`); the public
   key is committed in `plugins.updater.pubkey`.
 - Repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set.
 - CI runs `cargo fmt --check`, clippy, tests and `node --check` on every push
-  and pull request.
+  and pull request; the `v0.1.0` run passed.
 - The release workflow attaches the portable `grab_album.exe` on Windows next
   to the MSI/NSIS installers, Linux bundles and macOS universal DMG.
 
-Still required before the first public release:
+Still recommended after the first release:
 
-1. **OS code signing** (optional but recommended). Installers are not signed, so
-   Windows SmartScreen and macOS Gatekeeper warn on first install unless a
-   code-signing certificate is added.
+1. **OS code signing** (optional). Installers are not signed, so Windows
+   SmartScreen and macOS Gatekeeper warn on first install unless a code-signing
+   certificate is added.
 2. **Clean-machine smoke test.** Install the MSI/NSIS on a clean Windows machine
    and run once with no `yt-dlp` or `ffmpeg` on `PATH`.
-3. **Tag and push:** `git tag v0.1.0` then `git push origin master --tags`.
-   The workflow builds Windows, Linux and macOS artifacts and creates a
-   **draft** release.
-4. **Publish the draft** after checking the assets. `latest.json` is read from
-   the latest *published* release, so a draft is invisible to the updater.
-5. **Verify the update path** with a second version: confirm the title-bar pill
+3. **Verify the update path** with a second version: confirm the title-bar pill
    appears, install the update, and check that the app relaunches at the new
    version.
 
@@ -305,14 +307,14 @@ Still required before the first public release:
 
 Ordered, nearest first:
 
-1. **Publish the first signed release** once the clean-machine smoke test
-   passes (see **Release readiness**).
+1. **Verify the update path** by cutting `v0.1.1` and updating an installed
+   `v0.1.0` copy.
 2. **In-app settings** — format picker and lyrics toggle in the Settings drawer,
    written to the user config instead of hand-editing TOML.
-3. **Linux packaging** — AppImage/deb, verify tool lookup, ffmpeg extraction and
-   the music folder.
-4. **macOS build** — universal binary, verify `open` and music paths, and add an
-   automatic ffmpeg source or a clear Homebrew prompt.
+3. **Linux packaging** — verify tool lookup, ffmpeg extraction and the music
+   folder in the released AppImage/deb/rpm.
+4. **macOS build** — verify `open` and music paths in the universal DMG, and add
+   an automatic ffmpeg source or a clear Homebrew prompt.
 
 ## Next functionalities
 
