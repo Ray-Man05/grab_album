@@ -22,9 +22,9 @@ use tauri::{AppHandle, Emitter};
 use crate::config::Settings;
 
 const USER_AGENT: &str = concat!(
-    "download-album/",
+    "grab-album/",
     env!("CARGO_PKG_VERSION"),
-    " (+https://github.com/rayane/download-album)"
+    " (+https://github.com/Ray-Man05/grab_album)"
 );
 const YT_DLP_LATEST: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 const FFMPEG_LATEST: &str = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest";
@@ -74,13 +74,13 @@ pub fn exe_name(name: &str) -> String {
     }
 }
 
-/// Per-user data directory. Windows: `%APPDATA%\download-album`;
-/// Linux: `~/.local/share/download-album`.
+/// Per-user data directory. Windows: `%APPDATA%\grab-album`;
+/// Linux: `~/.local/share/grab-album`.
 pub fn app_data_dir() -> PathBuf {
     dirs::data_dir()
         .or_else(|| dirs::home_dir().map(|home| home.join(".local").join("share")))
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("download-album")
+        .join("grab-album")
 }
 
 pub fn tools_dir() -> PathBuf {

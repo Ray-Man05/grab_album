@@ -1,7 +1,7 @@
 //! Runtime settings.
 //!
 //! `config.toml` next to this crate is compiled into the binary and forms the
-//! baseline. A user copy at `<config dir>/download-album/config.toml` is merged
+//! baseline. A user copy at `<config dir>/grab-album/config.toml` is merged
 //! over it key by key, so an override only has to mention what it changes.
 
 use std::time::Duration;
@@ -341,7 +341,7 @@ fn clean_values(values: Vec<String>, case: Clean) -> Vec<String> {
 }
 
 fn user_config_path() -> Option<std::path::PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("download-album").join("config.toml"))
+    dirs::config_dir().map(|dir| dir.join("grab-album").join("config.toml"))
 }
 
 /// Recursively overlay `over` on `base`; tables merge, everything else replaces.

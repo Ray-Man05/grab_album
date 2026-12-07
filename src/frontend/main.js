@@ -1,4 +1,4 @@
-/* Download Album — frontend logic
+/* Grab Album - frontend logic
  * Talks to the Rust backend over Tauri's IPC bridge.
  */
 (() => {
@@ -902,7 +902,7 @@
   // -------------------------------------------------------------------------
   // Lookup mode (persisted across launches)
   // -------------------------------------------------------------------------
-  const MODE_KEY = "download-album.lookup-mode";
+  const MODE_KEY = "grab-album.lookup-mode";
   let unifiedMode = false;
 
   function readMode() {
@@ -942,7 +942,7 @@
   // -------------------------------------------------------------------------
   // Cover art (persisted across launches; backend config is the default)
   // -------------------------------------------------------------------------
-  const COVER_KEY = "download-album.cover-art";
+  const COVER_KEY = "grab-album.cover-art";
   let coverArt = true;
 
   function storedCoverArt() {
@@ -987,7 +987,7 @@
   // -------------------------------------------------------------------------
   // Theme (persisted across launches; discovered from style.css)
   // -------------------------------------------------------------------------
-  const THEME_KEY = "download-album.theme";
+  const THEME_KEY = "grab-album.theme";
   const DEFAULT_THEME = "platinum";
 
   // Every `[data-theme="..."]` block in the stylesheet becomes an option, so

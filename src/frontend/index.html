@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Download Album</title>
+    <title>Grab Album</title>
     <link rel="stylesheet" href="style.css" />
     <script>
       // Apply the saved theme before first paint so dark themes don't flash.
       try {
-        const saved = localStorage.getItem("download-album.theme");
+        const saved = localStorage.getItem("grab-album.theme");
         if (saved) document.documentElement.dataset.theme = saved;
       } catch {}
     </script>
@@ -19,7 +19,7 @@
       <header class="titlebar" data-tauri-drag-region>
         <div class="brand" data-tauri-drag-region>
           <span class="brand-mark" aria-hidden="true"></span>
-          <span class="brand-name" data-tauri-drag-region>Download Album</span>
+          <span class="brand-name" data-tauri-drag-region>Grab Album</span>
         </div>
 
         <div class="titlebar-spacer" data-tauri-drag-region></div>

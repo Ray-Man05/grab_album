@@ -495,7 +495,7 @@ fn fetch_cover(release_id: &str, target: &Path) -> Option<PathBuf> {
     );
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
-        .user_agent("download-album/0.1.0 ( https://github.com/rayane/download-album )")
+        .user_agent("grab-album/0.1.0 ( https://github.com/Ray-Man05/grab_album )")
         .build()
         .ok()?;
     let resp = client.get(&url).send().ok()?;

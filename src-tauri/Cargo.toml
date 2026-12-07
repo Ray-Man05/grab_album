@@ -1,7 +1,10 @@
 [package]
-name = "download-album"
+name = "grab_album"
 version = "0.1.0"
 edition = "2021"
+description = "Grab albums from YouTube with MusicBrainz metadata"
+license = "MIT"
+repository = "https://github.com/Ray-Man05/grab_album"
 
 [dependencies]
 tauri = { version = "2", features = [] }

@@ -1,7 +1,7 @@
-# Download Album — tunable defaults.
+# Grab Album - tunable defaults.
 #
 # This file is compiled into the app. To change values without rebuilding,
-# copy it to %APPDATA%\download-album\config.toml and edit the copy; keys
+# copy it to %APPDATA%\grab-album\config.toml and edit the copy; keys
 # missing from the copy fall back to the values below.
 
 [download]

@@ -10,7 +10,7 @@ use tokio::time::sleep;
 use crate::config::{NetworkSettings, SearchSettings, Settings, UiSettings};
 
 const MUSICBRAINZ_BASE: &str = "https://musicbrainz.org/ws/2/";
-const USER_AGENT: &str = "download-album/0.1.0 ( https://github.com/rayane/download-album )";
+const USER_AGENT: &str = "grab-album/0.1.0 ( https://github.com/Ray-Man05/grab_album )";
 
 /// Recent search responses kept in memory so retyping a query is free.
 const CACHE_CAPACITY: usize = 64;

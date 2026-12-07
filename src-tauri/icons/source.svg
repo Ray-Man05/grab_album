@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" rx="220" fill="#141414"/>
+  <!-- Vinyl record -->
+  <circle cx="512" cy="400" r="250" fill="#eef0f2"/>
+  <circle cx="512" cy="400" r="150" fill="none" stroke="#141414" stroke-width="10" opacity="0.14"/>
+  <circle cx="512" cy="400" r="80" fill="#141414"/>
+  <circle cx="512" cy="400" r="22" fill="#cc2936"/>
+  <!-- Download arrow -->
+  <path d="M474 620h76v140h-76z" fill="#cc2936"/>
+  <path d="M372 740h280L512 900z" fill="#cc2936"/>
+</svg>

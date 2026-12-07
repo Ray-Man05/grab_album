@@ -54,12 +54,24 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
-          releaseName: "Download Album v__VERSION__"
+          releaseName: "Grab Album v__VERSION__"
           releaseBody: |
-            Download the installer for your platform below.
+            Download the installer for your platform, or the portable
+            `grab_album.exe` on Windows (no install needed).
 
             Installed copies update themselves from the signed `latest.json`
             manifest attached to this release.
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Attach portable Windows executable
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $exe = "target/release/grab_album.exe"
+          if (-not (Test-Path $exe)) { throw "Missing $exe" }
+          gh release upload "v$version" $exe --clobber

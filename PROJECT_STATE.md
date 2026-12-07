@@ -1,4 +1,4 @@
-# Download Album — Project State
+# Grab Album — Project State
 
 _Last updated: 2026-12-07 · v0.1.0 · default branch `master`_
 
@@ -124,8 +124,8 @@ reports on the `tools-progress` event.
 Defaults live in `src-tauri/config.toml` and are embedded via `include_str!`.
 A user can copy it to:
 
-- Windows: `%APPDATA%\download-album\config.toml`
-- Linux: `~/.config/download-album/config.toml`
+- Windows: `%APPDATA%\grab-album\config.toml`
+- Linux: `~/.config/grab-album/config.toml`
 
 Keys missing from the user file fall back to the embedded values. Values are
 clamped to safe ranges. Settings cover fetch/show limits, the artist
@@ -186,7 +186,7 @@ All keys are optional, so older user configs still load.
 ```powershell
 # run from the repo root; cargo is at %USERPROFILE%\.cargo\bin
 cargo build --release --manifest-path src-tauri/Cargo.toml
-.\target\release\download-album.exe
+.\target\release\grab_album.exe
 
 cargo test --release --manifest-path src-tauri/Cargo.toml
 ```
@@ -197,7 +197,7 @@ directories. On startup the app installs anything missing:
 
 - `yt-dlp` comes from the official GitHub release for the platform, verified
   against `SHA2-256SUMS`, and lives at
-  `%APPDATA%\download-album\tools\yt-dlp.exe` (or the platform equivalent).
+  `%APPDATA%\grab-album\tools\yt-dlp.exe` (or the platform equivalent).
 - `ffmpeg` is only downloaded when it is not on `PATH`. On Windows the smaller
   BtbN **shared** build is used, so `ffmpeg.exe`, `ffprobe.exe` and the DLLs are
   installed together; Linux uses the static `.tar.xz` and extracts with `tar`.
@@ -207,7 +207,7 @@ directories. On startup the app installs anything missing:
 Installer builds use `cargo tauri build` and require the updater signing key:
 
 ```powershell
-$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$env:USERPROFILE\.tauri\download-album.key" -Raw
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$env:USERPROFILE\.tauri\grab_album.key" -Raw
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<your-key-password>"
 cargo tauri build
 ```
@@ -266,56 +266,47 @@ Working and verified end to end:
 - The metadata, lyrics, cover-art and self-update work is merged at `f5e64f9`;
   the UI polish (themes, settings drawer, centered layout, drag fix) follows.
   The release-group lookup and language-edition work follows on `master`.
-  Locally, `.gitignore` ignores the installed agent skills under
-  `.agents/skills/` (uncommitted) and `lyrics-embedder/` is untracked; neither is
-  part of the app.
+  The app was renamed to **Grab Album** (`grab_album`) for the first public
+  release; the crate, executable, GitHub repository and updater endpoint use
+  that name. Local-only agent skills and `lyrics-embedder/` are ignored.
 
-## Before publishing
+## Release readiness
 
-Nothing else blocks a first release, but these steps are required. Items 1–5
-are one-time setup; items 6–11 repeat for every release.
+The repository and first release are prepared:
 
-1. **Add a git remote.** This checkout has no remote configured, so tags and
-   commits cannot be pushed yet.
-2. **Point the updater at the real repository.** Replace
-   `rayane/download-album` in `src-tauri/tauri.conf.json` →
-   `plugins.updater.endpoints` with the actual `owner/repo`. Keep the
-   `/releases/latest/download/latest.json` path.
-3. **Replace the development signing key.** The committed public key belongs to
-   a dev keypair. Generate a production pair with
-   `cargo tauri signer generate -w $env:USERPROFILE\.tauri\download-album.key`
-   and put the new public key in `plugins.updater.pubkey`.
-4. **Add the GitHub Actions secrets** `TAURI_SIGNING_PRIVATE_KEY` (the full
-   private key file contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-5. **Decide on OS code signing.** The workflow signs updater artifacts but not
-   the installers themselves, so Windows SmartScreen and macOS Gatekeeper will
-   warn on first install unless a code-signing certificate is added.
-6. **Bump the version** in both `src-tauri/tauri.conf.json` and
-   `src-tauri/Cargo.toml`, then commit.
-7. **Run the release checks:**
-   `cargo test --release --manifest-path src-tauri/Cargo.toml`,
-   `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`,
-   `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check`, and
-   `node --check src/frontend/main.js`.
-8. **Build and smoke-test locally** with the signing variables set
-   (`cargo tauri build`), then install the MSI/NSIS on a clean Windows machine —
-   including a first run with no `yt-dlp` or `ffmpeg` on `PATH`.
-9. **Tag and push:** `git tag vX.Y.Z` then `git push origin master --tags`.
-   The release workflow builds Windows, Linux and macOS artifacts and creates a
+- Remote: `Ray-Man05/grab_album` (public).
+- Updater endpoint: `https://github.com/Ray-Man05/grab_album/releases/latest/download/latest.json`.
+- Signing keypair: `%USERPROFILE%\.tauri\grab_album.key` (+ `.pub`); the public
+  key is committed in `plugins.updater.pubkey`.
+- Repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set.
+- CI runs `cargo fmt --check`, clippy, tests and `node --check` on every push
+  and pull request.
+- The release workflow attaches the portable `grab_album.exe` on Windows next
+  to the MSI/NSIS installers, Linux bundles and macOS universal DMG.
+
+Still required before the first public release:
+
+1. **OS code signing** (optional but recommended). Installers are not signed, so
+   Windows SmartScreen and macOS Gatekeeper warn on first install unless a
+   code-signing certificate is added.
+2. **Clean-machine smoke test.** Install the MSI/NSIS on a clean Windows machine
+   and run once with no `yt-dlp` or `ffmpeg` on `PATH`.
+3. **Tag and push:** `git tag v0.1.0` then `git push origin master --tags`.
+   The workflow builds Windows, Linux and macOS artifacts and creates a
    **draft** release.
-10. **Publish the draft release** after checking the assets. `latest.json` is
-    read from the latest *published* release, so a draft is invisible to the
-    updater.
-11. **Verify the update path:** install the previous version, confirm the title
-    bar pill appears, install the update, and check that the app relaunches at
-    the new version.
+4. **Publish the draft** after checking the assets. `latest.json` is read from
+   the latest *published* release, so a draft is invisible to the updater.
+5. **Verify the update path** with a second version: confirm the title-bar pill
+   appears, install the update, and check that the app relaunches at the new
+   version.
 
 ## Next steps
 
 Ordered, nearest first:
 
-1. **Complete the publishing checklist above** and publish the first signed
-   release.
+1. **Publish the first signed release** once the clean-machine smoke test
+   passes (see **Release readiness**).
 2. **In-app settings** — format picker and lyrics toggle in the Settings drawer,
    written to the user config instead of hand-editing TOML.
 3. **Linux packaging** — AppImage/deb, verify tool lookup, ffmpeg extraction and
@@ -343,12 +334,7 @@ Candidates, not yet scheduled:
   a cold lookup can take a few seconds.
 - `yt-dlp` is GPL-licensed; review obligations before redistributing it.
 - Windows requires the WebView2 runtime (normally present on modern systems).
-- The updater endpoint in `tauri.conf.json` still points at a placeholder
-  `rayane/download-album` repository, and the committed public key is a
-  development key. Both must be replaced before publishing (see
-  **Before publishing**).
-- This checkout has no git remote configured, so a release cannot be pushed
-  until one is added.
+  The portable `grab_album.exe` relies on it; the installer can install it.
 - Updater artifacts require the signing key; a bare `cargo build` does not
   produce an installable/updatable bundle.
 - Installers are not OS-code-signed, so SmartScreen/Gatekeeper warnings are

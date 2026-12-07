@@ -2,7 +2,6 @@
 /target/
 /src-tauri/target/
 /**/target/
-Cargo.lock
 *.rs.bak
 
 # Tauri
@@ -43,5 +42,10 @@ yarn-error.log*
 
 # macOS metadata
 __MACOSX/
+
+# Local-only files and folders
 Capture.PNG
 ui.png
+.agents/
+skills-lock.json
+lyrics-embedder/

@@ -1,50 +1,51 @@
-# Releasing Download Album
+# Releasing Grab Album
 
 The app updates itself with Tauri's signed updater. Each release publishes the
-normal installers plus an update manifest (`latest.json`) and `.sig` files to
-GitHub Releases. Installed copies check that manifest at startup.
+normal installers, a portable Windows executable, an update manifest
+(`latest.json`), and `.sig` files to GitHub Releases. Installed copies check
+that manifest at startup.
 
 `yt-dlp` and `ffmpeg` are not part of the app bundle. The app downloads and
 updates them itself, so a release only needs the Tauri binary.
 
 ## One-time setup
 
-### 1. Point the updater at the real repository
+### 1. Repository
 
-`src-tauri/tauri.conf.json` currently uses:
+The updater endpoint in `src-tauri/tauri.conf.json` points at:
 
 ```json
 "endpoints": [
-  "https://github.com/rayane/download-album/releases/latest/download/latest.json"
+  "https://github.com/Ray-Man05/grab_album/releases/latest/download/latest.json"
 ]
 ```
 
-Change `rayane/download-album` to the actual GitHub owner/repository. The
-`latest.json` asset is read from the **latest published** release, so do not
-leave releases as drafts once users are on the app.
+If the repository is ever renamed or moved, update that URL. `latest.json` is
+read from the **latest published** release, so do not leave releases as drafts
+once users are on the app.
 
 ### 2. Signing key
 
-Updater artifacts must be signed. A development keypair was generated for this
-checkout:
+Updater artifacts must be signed. The keypair for this repository lives at:
 
-- Private key: `%USERPROFILE%\.tauri\download-album.key`
-- Public key: `%USERPROFILE%\.tauri\download-album.key.pub`
-- Development password: `download-album-release`
+- Private key: `%USERPROFILE%\.tauri\grab_album.key`
+- Public key: `%USERPROFILE%\.tauri\grab_album.key.pub`
 
-The public key is already in `tauri.conf.json`. **Generate your own keypair
-before the first public release** and replace both the key and the password:
+The public key is committed in `tauri.conf.json`. The private key and its
+password are **not** in the repository. To replace the pair:
 
 ```powershell
-cargo tauri signer generate -w $env:USERPROFILE\.tauri\download-album.key
+cargo tauri signer generate -w $env:USERPROFILE\.tauri\grab_album.key
 ```
 
+Then put the new public key in `plugins.updater.pubkey`.
+
 Add these repository secrets under **Settings → Secrets and variables →
-Actions**:
+Actions** (or with `gh secret set`):
 
 | Secret | Value |
 |---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` | The full contents of `download-album.key` |
+| `TAURI_SIGNING_PRIVATE_KEY` | The full contents of `grab_album.key` |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | The key password |
 
 The private key must never be committed. Losing it (or its password) means
@@ -54,7 +55,11 @@ existing installs cannot accept future updates and users must reinstall once.
 
 `.github/workflows/release.yml` builds Windows, Linux and macOS (universal)
 artifacts with `tauri-action` and creates a draft release containing the
-installers, `.sig` files and `latest.json`.
+installers, `.sig` files and `latest.json`. On Windows it also attaches the
+portable `grab_album.exe`.
+
+`.github/workflows/ci.yml` runs formatting, clippy, tests and the frontend
+syntax check on every push and pull request.
 
 ## Cutting a release
 
@@ -64,19 +69,20 @@ installers, `.sig` files and `latest.json`.
 2. Run the checks:
 
    ```powershell
-   cargo test --release --manifest-path src-tauri/Cargo.toml
-   cargo build --release --manifest-path src-tauri/Cargo.toml
+   cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+   cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+   cargo test --manifest-path src-tauri/Cargo.toml --all-targets
    node --check src/frontend/main.js
    ```
 
 3. Commit, then tag and push:
 
    ```powershell
-   git tag v0.2.0
+   git tag v0.1.0
    git push origin master --tags
    ```
 
-4. Wait for the workflow, smoke-test the draft installers, then **publish** the
+4. Wait for the workflow, smoke-test the draft assets, then **publish** the
    release. Publishing is what makes it visible to `latest.json`.
 
 ## Local bundle
@@ -85,13 +91,14 @@ A local `cargo tauri build` also creates updater artifacts, so it needs the
 signing key:
 
 ```powershell
-$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$env:USERPROFILE\.tauri\download-album.key" -Raw
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "download-album-release"
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$env:USERPROFILE\.tauri\grab_album.key" -Raw
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<your-key-password>"
 cargo tauri build
 ```
 
 A plain `cargo build --release` does not sign anything and is enough for normal
-development.
+development. It produces the portable executable at
+`target/release/grab_album.exe`.
 
 ## Tool updates
 
@@ -106,7 +113,7 @@ development.
   install it with Homebrew or set `FFMPEG_PATH`.
 
 Both can be tuned in `[tools]` in `src-tauri/config.toml` or the user override
-at `%APPDATA%\download-album\config.toml`:
+at `%APPDATA%\grab-album\config.toml`:
 
 ```toml
 [tools]

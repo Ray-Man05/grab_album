@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Download Album",
+  "productName": "Grab Album",
   "version": "0.1.0",
-  "identifier": "com.rayane.downloadalbum",
+  "identifier": "com.rayane.grabalbum",
   "build": {
     "frontendDist": "../src/frontend"
   },
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Download Album",
+        "title": "Grab Album",
         "width": 900,
         "height": 640,
         "minWidth": 720,
@@ -32,13 +32,22 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
+    }
   },
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/rayane/download-album/releases/latest/download/latest.json"
+        "https://github.com/Ray-Man05/grab_album/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZDREQwRjM3REU1NTc0QTIKUldTaWRGWGVOdy9kYkZaVEJCQnpEZUI3UWFFRk9pYk9KSFZ5SEI2WDcyY21qa25oTlhsSTdIM3AK",
       "windows": {
