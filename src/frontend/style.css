@@ -42,24 +42,59 @@
    and dropping in five colors. The settings dropdown discovers every
    [data-theme] block in this file automatically. */
 
-[data-theme="harbor"] {
-  /* cerulean · carrot orange · pale sky · yellow green · sky surge */
-  --cerulean: #006e90;
-  --carrot-orange: #f18f01;
-  --pale-sky: #adcad6;
-  --yellow-green: #99c24d;
-  --sky-surge: #41bbd9;
+[data-theme="indigo"] {
+  --space-indigo: #1b264f;
+  --french-blue: #274690;
+  --light-gold: #f5dd90;
+  --graphite: #302b27;
+  --white-smoke: #f5f3f5;
 
-  --bg: var(--pale-sky);
-  --text: var(--cerulean);
-  --muted: color-mix(in srgb, var(--cerulean) 68%, var(--pale-sky));
-  --primary: var(--carrot-orange);
-  --accent: var(--sky-surge);
+  --bg: var(--space-indigo);
+  --text: var(--white-smoke);
+  --muted: color-mix(in srgb, var(--white-smoke) 68%, var(--french-blue));
+  --primary: var(--light-gold);
+  --accent: var(--french-blue);
   --on-primary: #141414;
-  /* Status colors need extra depth to stay legible on the pale canvas. */
-  --success: color-mix(in srgb, var(--yellow-green) 45%, #000);
-  --warning: color-mix(in srgb, var(--carrot-orange) 38%, #000);
-  --danger: #8c1d18;
+  /* Light status colors so they stay legible on the deep indigo canvas. */
+  --success: #99c24d;
+  --warning: var(--light-gold);
+  --danger: #e8857a;
+}
+
+[data-theme="catppuccin"] {
+  /* Catppuccin Mocha inspired: deep base, soft text, sky highlights. */
+  --base: #1e1e2e;
+  --mantle: #181825;
+  --crust: #11111b;
+  --surface-0: #313244;
+  --surface-1: #45475a;
+  --surface-2: #585b70;
+  --overlay-0: #6c7086;
+  --subtext-0: #a6adc8;
+  --foreground: #cdd6f4;
+
+  --sky: #89dceb;
+  --sapphire: #74c7ec;
+  --green: #a6e3a1;
+  --yellow: #f9e2af;
+  --red: #f38ba8;
+
+  --bg: var(--base);
+  --text: var(--foreground);
+  --muted: var(--subtext-0);
+  --primary: var(--sky);
+  --accent: var(--sapphire);
+  --on-primary: var(--crust);
+
+  --surface: var(--mantle);
+  --line: color-mix(in srgb, var(--overlay-0) 30%, transparent);
+  --line-strong: color-mix(in srgb, var(--overlay-0) 55%, transparent);
+  --hover: color-mix(in srgb, var(--surface-2) 28%, transparent);
+  --focus-ring: color-mix(in srgb, var(--sapphire) 38%, transparent);
+
+  --success: var(--green);
+  --warning: var(--yellow);
+  --danger: var(--red);
 }
 
 [data-theme="midnight"] {
@@ -72,6 +107,76 @@
   --warning: color-mix(in srgb, var(--primary) 55%, #fff);
   --danger: color-mix(in srgb, var(--primary) 55%, #fff);
 }
+
+
+/* ==========================================================================
+   DRACULA
+   ========================================================================== */
+
+[data-theme="dracula"] {
+  --dracula-bg: #282a36;
+  --current-line: #6272a4;
+  --selection: #44475a;
+  --foreground: #f8f8f2;
+
+  --red: #ff5555;
+  --orange: #ffb86c;
+  --yellow: #f1fa8c;
+  --green: #50fa7b;
+  --cyan: #8be9fd;
+  --purple: #bd93f9;
+  --pink: #ff79c6;
+
+  --bg: var(--dracula-bg);
+  --text: var(--foreground);
+  --muted: var(--current-line);
+  --primary: #8be9fd;
+  --accent: var(--cyan);
+  --on-primary: #282a36;
+
+  --surface: var(--selection);
+  --line: color-mix(in srgb, var(--current-line) 30%, transparent);
+  --line-strong: color-mix(in srgb, var(--current-line) 60%, transparent);
+  --hover: color-mix(in srgb, var(--current-line) 20%, transparent);
+  --focus-ring: color-mix(in srgb, var(--cyan) 35%, transparent);
+
+  --success: var(--green);
+  --warning: var(--yellow);
+  --danger: var(--red);
+}
+
+[data-theme="alucard"] {
+  --alucard-bg: #fffbeb;
+  --current-line: #6c664b;
+  --selection: #cfcfde;
+  --foreground: #1f1f1f;
+
+  --red: #cb3a2a;
+  --orange: #a34d14;
+  --yellow: #846e15;
+  --green: #14710a;
+  --cyan: #036a96;
+  --purple: #644ac9;
+  --pink: #a3144d;
+
+  --bg: var(--alucard-bg);
+  --text: var(--foreground);
+  --muted: var(--current-line);
+  --primary: #036a96;
+  --accent: var(--cyan);
+  --on-primary: #ffffff;
+
+  --surface: #f5f0df;
+  --line: color-mix(in srgb, var(--current-line) 22%, transparent);
+  --line-strong: color-mix(in srgb, var(--current-line) 40%, transparent);
+  --hover: color-mix(in srgb, var(--selection) 45%, transparent);
+  --focus-ring: color-mix(in srgb, var(--cyan) 25%, transparent);
+
+  --success: var(--green);
+  --warning: var(--yellow);
+  --danger: var(--red);
+}
+
 
 * {
   box-sizing: border-box;
@@ -304,7 +409,7 @@ body {
   min-width: 0;
 }
 
-.field > label {
+.field>label {
   display: flex;
   align-items: baseline;
   gap: 6px;
@@ -635,7 +740,7 @@ input.error-input {
   margin-top: 2px;
 }
 
-.settings-body > .toggle-row:first-child {
+.settings-body>.toggle-row:first-child {
   padding-top: 14px;
 }
 
@@ -666,7 +771,7 @@ input.error-input {
   cursor: pointer;
 }
 
-.toggle-row + .toggle-row {
+.toggle-row+.toggle-row {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
@@ -719,21 +824,21 @@ input.error-input {
   transition: transform 0.15s ease, background 0.15s ease;
 }
 
-.toggle-input:checked + .toggle-switch {
+.toggle-input:checked+.toggle-switch {
   border-color: var(--primary);
 }
 
-.toggle-input:checked + .toggle-switch::after {
+.toggle-input:checked+.toggle-switch::after {
   transform: translateX(14px);
   background: var(--primary);
 }
 
-.toggle-input:focus-visible + .toggle-switch {
+.toggle-input:focus-visible+.toggle-switch {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.toggle-input:disabled + .toggle-switch {
+.toggle-input:disabled+.toggle-switch {
   opacity: 0.4;
 }
 
@@ -894,6 +999,7 @@ input.error-input {
     opacity: 0;
     transform: translateY(4px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -1070,6 +1176,7 @@ input.error-input {
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   *,
   *::before,
   *::after {

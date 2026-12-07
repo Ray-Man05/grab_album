@@ -1,6 +1,6 @@
 # Download Album — Project State
 
-_Last updated: 2026-12-04 · v0.1.0 · default branch `master`_
+_Last updated: 2026-12-07 · v0.1.0 · default branch `master`_
 
 ## What it is
 
@@ -127,24 +127,25 @@ All keys are optional, so older user configs still load.
 
 ## UI
 
-- Dark Catppuccin-mocha palette, sky-blue accent (`#89b4fa`).
-- Custom title bar (decorations off), artist field narrower than album field,
-  single Download button, no page scroll.
-- Optional unified mode: one field searches artist and album together. A toggle
-  in the collapsible Settings section switches between layouts and the choice
-  is stored in `localStorage`, so it survives relaunches. A second toggle in
-  the same panel turns cover-art downloading on or off (stored the same way,
-  defaulting to `[download] cover_art`).
-- Settings also shows the app version, an "Update yt-dlp" action, and a
-  "Check for updates" action. When a signed app release is available, a pill
-  appears in the title bar and installs it in place, then relaunches.
-- Autocomplete dropdown with instant cached/prefix matches, plus an inline
-  spinner and "Searching MusicBrainz…" row while a lookup is in flight.
-- The dropdown stays open while it is scrolled or navigated with the arrow
-  keys; it only closes when the page moves or focus leaves the field.
+- Minimalist flat palette with **six selectable themes** (Platinum, Indigo,
+  Catppuccin, Midnight, Dracula, Alucard), persisted in `localStorage` with no
+  flash on load. Catppuccin is a Mocha-inspired dark theme with sky highlights.
+- Custom title bar (decorations off) with a gear button that opens a
+  slide-in **settings drawer** from the right. The drawer is also opened with
+  the **Tab** key (once, then Tab navigates inside) and closed with **Esc**,
+  the close button, or clicking the scrim.
+- One centered column: split artist/album fields (or unified "Artist & album"),
+  Download button below, then the status panel when a download is active.
+  No page scroll at any tested size (default 900×640, wide 1280×720, minimum
+  720×520).
+- Themes live in the drawer alongside unified/cover-art toggles, app version,
+  "Update yt-dlp", and "Check for updates". A release pill appears in the
+  title bar when an update is available.
+- Autocomplete dropdown with instant cached/prefix matches, inline spinner,
+  "Searching MusicBrainz…" row; dropdown stays open while scrolled/navigated.
 - Failure feedback: "Couldn't reach MusicBrainz — try again".
-- Download state: spinner in the button and status panel, progress bar, live
-  log, and an "Open folder" action when finished.
+- Download state: button spinner + status panel, progress bar, live log,
+  "Open folder" action when finished.
 
 ## Build, run, test
 
@@ -199,6 +200,14 @@ Working and verified end to end:
   track.
 - Signed app self-updates via `tauri-plugin-updater`; the title bar shows an
   available release and installs it in place.
+- **Six color themes** (Platinum, Indigo, Catppuccin, Midnight, Dracula,
+  Alucard), auto-discovered from CSS `[data-theme]` blocks, selectable in the
+  drawer, persisted across launches.
+- **Settings drawer** opened by gear button or Tab, closed by Esc/scrim/close
+  button; focus management and `inert` main content while open.
+- **Centered single-column layout**: lookup → Download → status, verified at
+  default (900×640), wide (1280×720), and minimum (720×520) sizes with no
+  page scroll.
 - Unit tests cover config defaults/clamping, checksum parsing, read-only update
   detection, archive extraction and sanitizing.
 - Checks: `cargo test` → 53 passed, 3 ignored; `cargo clippy --all-targets -- -D
@@ -210,9 +219,12 @@ Working and verified end to end:
   `ffmpeg -version`), Settings open with no page scroll, update pill hidden
   until a release exists, and a graceful error against the placeholder updater
   endpoint.
-- The metadata, lyrics, cover-art and self-update work is merged into `master`
-  at `f5e64f9`. The working tree is clean except for the separate, untracked
-  `lyrics-embedder/` reference repo.
+- **Window dragging works** — `core:window:allow-start-dragging` granted so the
+  custom titlebar can move the window.
+- The metadata, lyrics, cover-art and self-update work is merged at `f5e64f9`;
+  the UI polish (themes, settings drawer, centered layout, drag fix) is merged
+  after it. The working tree is clean except for untracked local-only folders
+  (`lyrics-embedder/` and `.agents/skills/`).
 
 ## Before publishing
 
@@ -260,7 +272,7 @@ Ordered, nearest first:
 
 1. **Complete the publishing checklist above** and publish the first signed
    release.
-2. **In-app settings** — format picker and lyrics toggle in the Settings panel,
+2. **In-app settings** — format picker and lyrics toggle in the Settings drawer,
    written to the user config instead of hand-editing TOML.
 3. **Linux packaging** — AppImage/deb, verify tool lookup, ffmpeg extraction and
    the music folder.
