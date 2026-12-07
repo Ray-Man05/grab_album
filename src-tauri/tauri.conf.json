@@ -49,7 +49,7 @@
       "endpoints": [
         "https://github.com/Ray-Man05/grab_album/releases/latest/download/latest.json"
       ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZDREQwRjM3REU1NTc0QTIKUldTaWRGWGVOdy9kYkZaVEJCQnpEZUI3UWFFRk9pYk9KSFZ5SEI2WDcyY21qa25oTlhsSTdIM3AK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNGODMwMThDQjVCODhDQTIKUldTaWpMaTFqQUdEUDFSMDAxTHc4eUxqYWY4VWZHdXBSMjlxcVRtaWV2YlVJSktoVjNTZDh6ekcK",
       "windows": {
         "installMode": "passive"
       }

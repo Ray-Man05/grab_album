@@ -32,7 +32,8 @@ Updater artifacts must be signed. The keypair for this repository lives at:
 - Public key: `%USERPROFILE%\.tauri\grab_album.key.pub`
 
 The public key is committed in `tauri.conf.json`. The private key and its
-password are **not** in the repository. To replace the pair:
+password are **not** in the repository. The current key ID is
+`3F83018CB5B88CA2` (shown in the public key comment). To replace the pair:
 
 ```powershell
 cargo tauri signer generate -w $env:USERPROFILE\.tauri\grab_album.key

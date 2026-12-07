@@ -283,8 +283,9 @@ The repository and first public release are live:
 - Portable download:
   `https://github.com/Ray-Man05/grab_album/releases/latest/download/grab_album.exe`
   (verified public, HTTP 200).
-- Signing keypair: `%USERPROFILE%\.tauri\grab_album.key` (+ `.pub`); the public
-  key is committed in `plugins.updater.pubkey`.
+- Signing keypair: `%USERPROFILE%\.tauri\grab_album.key` (+ `.pub`), key ID
+  `3F83018CB5B88CA2`, rotated on 2026-12-08. The public key is committed in
+  `plugins.updater.pubkey`; the old `download-album` development key is retired.
 - Repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set.
 - CI runs `cargo fmt --check`, clippy, tests and `node --check` on every push
