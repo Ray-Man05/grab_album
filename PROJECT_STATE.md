@@ -276,7 +276,9 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 
 ### Not verified yet
 
-- **Installed v0.1.0 → v0.1.1 self-update** and relaunch.
+- **Installed v0.1.0 → v0.1.1 self-update** and relaunch. A v0.1.0 copy is
+  installed at `C:\Program Files\Grab Album` and embeds the new public key, so
+  this can be exercised on this machine once `v0.1.1` is published.
 - **Clean Windows machine/VM** with no `yt-dlp` or `ffmpeg` on `PATH`.
 - **Linux runtime**: AppImage/deb/rpm on a real distro, WebKitGTK presence,
   `tar`/`xz`, music folder, `xdg-open`, updater.
