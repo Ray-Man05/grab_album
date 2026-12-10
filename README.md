@@ -21,9 +21,11 @@ organized music folder.
   Motörhead, `Huun Huur Tu` finds Huun‐Huur‐Tu).
 - Metadata tags, Cover Art Archive covers, and synced lyrics from LRCLIB.
 - Six color themes: Platinum, Indigo, Catppuccin, Midnight, Dracula, Alucard.
-- Self-updating: the app checks GitHub Releases at startup.
-- `yt-dlp` and `ffmpeg` are downloaded and kept up to date by the app; nothing
-  extra to install.
+- Self-updating: installed copies check GitHub Releases at startup and can
+  update in place.
+- `yt-dlp` is downloaded and kept current by the app on Windows, Linux and
+  macOS. `ffmpeg` is downloaded automatically on Windows and Linux; macOS
+  needs it installed once (`brew install ffmpeg`).
 
 ## Download
 
@@ -40,6 +42,14 @@ Grab the latest build from
 The portable Windows executable needs the WebView2 runtime, which ships with
 Windows 10/11. The installer can install it if it is missing.
 
+The builds are not code-signed, so Windows SmartScreen may warn the first time
+and macOS Gatekeeper requires opening the app from the Finder context menu.
+This is expected until a code-signing certificate is added.
+
+This is an early release (`v0.1.0`). See
+[PROJECT_STATE.md](PROJECT_STATE.md) for what is verified, what is not, and the
+current roadmap.
+
 ## Usage
 
 1. Type an artist (`Insomnium`) or an artist and album (`Insomnium Anno 1696`).
@@ -47,9 +57,12 @@ Windows 10/11. The installer can install it if it is missing.
    `Carolus Rex (Swedish)`.
 3. Press **Download** and watch the status panel.
 
-Files land in the Music folder configured in the settings drawer. `yt-dlp` and
-`ffmpeg` are installed into the app data directory on first run if they are not
-already on `PATH`.
+Files land in your system Music folder (usually `~/Music`); the resolved path is
+shown in the footer tooltip. It is not configurable in the app yet.
+
+`yt-dlp` and, on Windows and Linux, `ffmpeg` are installed into the app data
+directory on first run if they are not already on `PATH`. On macOS, install
+`ffmpeg` once with Homebrew first.
 
 ## Configuration
 

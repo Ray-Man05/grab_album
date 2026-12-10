@@ -32,10 +32,11 @@ Updater artifacts must be signed. The keypair for this repository lives at:
 - Public key: `%USERPROFILE%\.tauri\grab_album.key.pub`
 
 The public key is committed in `tauri.conf.json`. The private key and its
-password are **not** in the repository. The current key ID is
-`3F83018CB5B88CA2` (shown in the public key comment). Locally, the password is
-written to `%USERPROFILE%\.tauri\grab_album.password.env`; copy it into a
-password manager and delete the file. To replace the pair:
+password are **not** in the repository and must never be. The current key ID is
+`3F83018CB5B88CA2` (shown in the public key comment). Keep the password in a
+password manager and keep an offline copy of the key and password together;
+losing either means installed copies cannot accept updates. To replace the
+pair:
 
 ```powershell
 cargo tauri signer generate -w $env:USERPROFILE\.tauri\grab_album.key
@@ -87,6 +88,10 @@ syntax check on every push and pull request.
 
 4. Wait for the workflow, smoke-test the draft assets, then **publish** the
    release. Publishing is what makes it visible to `latest.json`.
+5. Test the update path once per release: install the previous version, start
+   it, confirm the title-bar pill shows the new version, install it, and check
+   that the app relaunches on the new version. This is the only end-to-end test
+   of the signing key and manifest.
 
 ## Local bundle
 

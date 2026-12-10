@@ -1,6 +1,6 @@
 # Grab Album — Project State
 
-_Last updated: 2026-12-07 · v0.1.0 · default branch `master`_
+_Last updated: 2026-12-11 · v0.1.0 (published) · default branch `master`_
 
 ## What it is
 
@@ -17,15 +17,30 @@ tagged, organized music folder:
 The goal is zero setup for end users and a very simple UI with most of the
 logic in the backend.
 
+## Status at a glance
+
+| Area | State |
+|---|---|
+| Repository | Public, MIT, `Ray-Man05/grab_album` |
+| Release | [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0) published 2026-12-07 |
+| CI | Green: fmt, clippy, 63 tests, `node --check` |
+| Windows | Works; download, tool setup, signing and portable exe verified |
+| Linux | Bundles build; **not smoke-tested** on a real desktop |
+| macOS | DMG builds; **ffmpeg is not auto-installed**, so a fresh Mac cannot download until it is installed |
+| Self-update | Wired and signature-verified; **install → update → relaunch not exercised** |
+| In-app settings | Theme, single-field and cover-art only; **format, lyrics and music folder are TOML-only** |
+| Code signing | None; SmartScreen and Gatekeeper warn on first install |
+| Issue tracker | Open, no issues reported |
+
 ## Stack and layout
 
 | Area | Choice |
 |---|---|
-| Shell | Tauri v2 (Rust backend, WebView2 on Windows) |
+| Shell | Tauri v2 (Rust backend, WebView2 on Windows, WebKitGTK on Linux) |
 | Frontend | Plain HTML/CSS/JS, no bundler, embedded at build time |
 | HTTP | `reqwest` (blocking client + async commands) |
 | Config | TOML, compiled in with optional user override |
-| Target | Windows now; Linux planned; macOS later |
+| Target | Windows first; Linux and macOS builds published but less tested |
 
 ```
 src/frontend/        index.html, style.css, main.js
@@ -73,6 +88,9 @@ Before the first download, `prepare_tools` installs anything missing. A failed
 `yt-dlp` track run triggers one update-and-retry for the album. Tool work
 reports on the `tools-progress` event.
 
+There is no cancel/pause control yet. A closed app is safe because each track
+is written to a `.part` staging file and only renamed when complete.
+
 ## MusicBrainz behavior
 
 - Official albums only (`primarytype:album AND status:official`), filtered
@@ -114,10 +132,17 @@ reports on the `tools-progress` event.
 - Unified mode never auto-downloads the first hit for an artist-only query; it
   asks the user to pick an album from the list instead.
 - Interactive autocomplete: 180 ms debounce, 2-character minimum, 8 s deadline,
-  3 attempts, 1 req/s throttle, 600 s response cache.
+  3 attempts, 1 req/s throttle, 600 s in-memory cache.
 - Stale requests are abandoned on the next keystroke.
 - On a broken IPv6 route the client falls back to an IPv4-pinned connection and
   stays there for the rest of the session.
+
+MusicBrainz availability is the app's biggest external dependency. It
+intermittently returns `503`; on 2026-12-11 the whole service was returning
+`503`, and the live search probe could not complete. Interactive searches give
+up after about 8 s, and a download retries four times, so an outage is reported
+as "Couldn't reach MusicBrainz — try again." There is no persistent/offline
+cache yet.
 
 ## Configuration
 
@@ -126,12 +151,22 @@ A user can copy it to:
 
 - Windows: `%APPDATA%\grab-album\config.toml`
 - Linux: `~/.config/grab-album/config.toml`
+- macOS: `~/Library/Application Support/grab-album/config.toml`
 
 Keys missing from the user file fall back to the embedded values. Values are
 clamped to safe ranges. Settings cover fetch/show limits, the artist
 `discography_limit`, score threshold, filters, preferred countries,
 debounce/min chars, cache TTL, retry/deadline, network throttling, and the
 output audio format.
+
+**There is no in-app config editor yet.** The drawer persists the theme, search
+mode and cover-art choice in `localStorage`; `[download] format`,
+`[lyrics] enabled` and `[tools]` are only read from TOML. Changing the audio
+format or disabling lyrics currently means editing the file by hand.
+
+**The music folder is not configurable.** Files go to the OS audio directory
+(`dirs::audio_dir()`, normally `~/Music`), falling back to `~/Music` or the
+current directory. The resolved path is shown in the footer tooltip.
 
 `[download] format` selects the codec/container: `opus` (default), `mp3`,
 `m4a`, `aac`, `alac`, `flac`, `vorbis`, or `wav`. Opus is the highest-quality
@@ -155,7 +190,7 @@ load.
   `update_interval_hours` (default `24`).
 - `auto_install_ffmpeg` (default `true`) downloads a verified BtbN build
   (ffmpeg, ffprobe and, on Windows, the shared-build DLLs) into the app data
-  directory when ffmpeg is not on `PATH`.
+  directory when ffmpeg is not on `PATH`. This is Windows/Linux only.
 
 All keys are optional, so older user configs still load.
 
@@ -168,18 +203,20 @@ All keys are optional, so older user configs still load.
   slide-in **settings drawer** from the right. The drawer is also opened with
   the **Tab** key (once, then Tab navigates inside) and closed with **Esc**,
   the close button, or clicking the scrim.
+- The drawer currently contains: theme, single-search-field toggle, cover-art
+  toggle, the app version, "Update yt-dlp", and "Check for updates". It does
+  **not** contain a format picker, a lyrics toggle, or a music-folder picker.
 - One centered column: split artist/album fields (or unified "Artist & album"),
   Download button below, then the status panel when a download is active.
   No page scroll at any tested size (default 900×640, wide 1280×720, minimum
   720×520).
-- Themes live in the drawer alongside unified/cover-art toggles, app version,
-  "Update yt-dlp", and "Check for updates". A release pill appears in the
-  title bar when an update is available.
+- A release pill appears in the title bar when an update is available.
 - Autocomplete dropdown with instant cached/prefix matches, inline spinner,
   "Searching MusicBrainz…" row; dropdown stays open while scrolled/navigated.
 - Failure feedback: "Couldn't reach MusicBrainz — try again".
 - Download state: button spinner + status panel, progress bar, live log,
   "Open folder" action when finished.
+- The footer tooltip shows the resolved `yt-dlp`, `ffmpeg` and music paths.
 
 ## Build, run, test
 
@@ -201,8 +238,9 @@ directories. On startup the app installs anything missing:
 - `ffmpeg` is only downloaded when it is not on `PATH`. On Windows the smaller
   BtbN **shared** build is used, so `ffmpeg.exe`, `ffprobe.exe` and the DLLs are
   installed together; Linux uses the static `.tar.xz` and extracts with `tar`.
-  Both are verified against `checksums.sha256`. macOS has no automatic build
-  yet.
+  Both are verified against `checksums.sha256`. macOS has no automatic build;
+  `brew install ffmpeg` puts it in `/opt/homebrew/bin` or `/usr/local/bin`,
+  which the app already searches.
 
 Installer builds use `cargo tauri build` and require the updater signing key:
 
@@ -214,135 +252,161 @@ cargo tauri build
 
 See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 
-## Current status
+## Verification
 
-Working and verified end to end:
+### Verified
 
-- Album search through the release-group index: one entry per album, full
-  artist discographies (up to `discography_limit`), hyphen/apostrophe/accent
-  name variants, language editions as separate rows, and a pressing resolved
-  only at download time (or taken from the picked edition).
-- Split and unified lookup modes, with the choice persisted across launches.
-- Full download with correct tags, Opus output by default, `N. Title` file
-  naming, and skip-on-rerun.
-- Format override verified end to end: Opus keeps the native stream; MP3 gets
-  ID3 tags plus an embedded cover; M4A/FLAC carry the same metadata and lyrics;
-  Opus/Vorbis embed the cover through `METADATA_BLOCK_PICTURE`.
-- Complete MusicBrainz metadata (IDs, label/catalog, country, media, type,
-  status, script/language, sort names, genre, ISRC) in every container.
-- LRCLIB lyrics: plain text and timed LRC, with no failure on a miss.
-- Autocomplete and download progress feedback.
-- Automatic tool setup: managed yt-dlp download/update, conditional ffmpeg
-  download with SHA-256 verification, and one update-and-retry after a failed
-  track.
-- Signed app self-updates via `tauri-plugin-updater`; the title bar shows an
-  available release and installs it in place.
-- **Six color themes** (Platinum, Indigo, Catppuccin, Midnight, Dracula,
-  Alucard), auto-discovered from CSS `[data-theme]` blocks, selectable in the
-  drawer, persisted across launches.
-- **Settings drawer** opened by gear button or Tab, closed by Esc/scrim/close
-  button; focus management and `inert` main content while open.
-- **Centered single-column layout**: lookup → Download → status, verified at
-  default (900×640), wide (1280×720), and minimum (720×520) sizes with no
-  page scroll.
-- Unit tests cover config defaults/clamping, checksum parsing, read-only update
-  detection, archive extraction and sanitizing.
-- Checks: `cargo test` → 63 passed, 4 ignored; `cargo clippy --all-targets -- -D
-  warnings`, `cargo fmt --check` and `node --check src/frontend/main.js` clean.
-- Ignored live probes exercise `Black Sabbath`, `Insomnium` / `Anno 1696`,
-  `Sabaton` and `carolus rex` (both *Carolus Rex* editions), `Huun Huur Tu`,
-  `chthonic`, `AC/DC`, `The Beatles`, `Guns N' Roses`, `Sigur Rós`, `Motörhead` /
-  `Motorhead`, `Rammstein`, `Björk`, and `Queen` against the real API.
-- Release build and a startup smoke test completed.
-- Signed `cargo tauri build` produced the MSI and NSIS installers plus both
-  updater `.sig` files.
-- Windows smoke tests: startup tool check, managed yt-dlp download (23.6 MB),
-  managed ffmpeg shared-build download (ffmpeg, ffprobe and 7 DLLs, then
-  `ffmpeg -version`), Settings open with no page scroll, update pill hidden
-  until a release exists, and a graceful error against the placeholder updater
-  endpoint.
-- **Window dragging works** — `core:window:allow-start-dragging` granted so the
-  custom titlebar can move the window.
-- The metadata, lyrics, cover-art and self-update work is merged at `f5e64f9`;
-  the UI polish (themes, settings drawer, centered layout, drag fix) follows.
-  The release-group lookup and language-edition work follows on `master`.
-  The app was renamed to **Grab Album** (`grab_album`) for the first public
-  release; the crate, executable, GitHub repository and updater endpoint use
-  that name. Local-only agent skills and `lyrics-embedder/` are ignored.
+- Public repo and release are live; `latest.json` and `grab_album.exe` return
+  HTTP 200 without authentication.
+- Release assets: portable exe, MSI, NSIS, AppImage, deb, rpm, universal DMG,
+  `.app.tar.gz`, `.sig` files and `latest.json`.
+- `latest.json` and the installer `.sig` files carry key ID `3F83018CB5B88CA2`
+  (the rotated key).
+- The shipped `grab_album.exe` embeds the new public key and not the old one.
+- The portable exe starts cleanly.
+- CI passed on `master`; the release workflow passed on Windows, Linux and
+  macOS.
+- `cargo test`: 63 passed, 4 ignored (live/e2e probes).
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+  `node --check src/frontend/main.js` are clean.
+- Album lookup, language editions, tags, cover art, lyrics, multi-format
+  output and skip-on-rerun were verified end to end on Windows before the
+  release.
+- Automatic managed-tool download and the signed local bundle were verified.
 
-## Release readiness
+### Not verified yet
 
-The repository and first public release are live:
+- **Installed v0.1.0 → v0.1.1 self-update** and relaunch.
+- **Clean Windows machine/VM** with no `yt-dlp` or `ffmpeg` on `PATH`.
+- **Linux runtime**: AppImage/deb/rpm on a real distro, WebKitGTK presence,
+  `tar`/`xz`, music folder, `xdg-open`, updater.
+- **macOS runtime**: DMG install, Gatekeeper, `open`, music folder, updater,
+  and the ffmpeg install path.
+- **Portable exe update behavior**: the updater is wired, but a portable copy
+  may be migrated to an installed copy when it updates. This has not been
+  tested.
+- **Wrong-track handling**: `ytsearch1:` takes the first YouTube result and
+  the app does not compare its duration with the MusicBrainz track length, so
+  a live version, cover, or lyric video can be picked.
+- **MusicBrainz live probes** could not finish on 2026-12-11 because the
+  service returned `503`; two of the three probes passed before the failure.
 
-- Remote: `Ray-Man05/grab_album` (public).
-- First release: [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0)
-  with the portable `grab_album.exe`, MSI/NSIS installers, AppImage/deb/rpm,
-  macOS universal DMG, `.sig` files and `latest.json`.
-- Updater endpoint: `https://github.com/Ray-Man05/grab_album/releases/latest/download/latest.json`
-  (verified public, HTTP 200).
+## Platform support
+
+| Platform | Build | Tool bootstrap | Music folder | Open folder | Caveats |
+|---|---|---|---|---|---|
+| Windows | MSI, NSIS, portable exe | yt-dlp + ffmpeg auto | `%USERPROFILE%\Music` | `explorer` | Unsigned; WebView2 required (installer can add it); portable exe needs WebView2 |
+| Linux | AppImage, deb, rpm | yt-dlp + ffmpeg auto | XDG music dir | `xdg-open` | WebKitGTK and `tar`/`xz` assumed; not smoke-tested |
+| macOS | universal DMG, `.app.tar.gz` | yt-dlp auto; **ffmpeg manual** | `~/Music` | `open` | Unsigned (Gatekeeper); fresh install cannot download until ffmpeg is installed |
+
+## Release state
+
+- Remote: `Ray-Man05/grab_album` (public; keep it public so the unauthenticated
+  updater URL works).
+- Release: [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0).
+- Updater manifest:
+  `https://github.com/Ray-Man05/grab_album/releases/latest/download/latest.json`.
 - Portable download:
-  `https://github.com/Ray-Man05/grab_album/releases/latest/download/grab_album.exe`
-  (verified public, HTTP 200).
+  `https://github.com/Ray-Man05/grab_album/releases/latest/download/grab_album.exe`.
 - Signing keypair: `%USERPROFILE%\.tauri\grab_album.key` (+ `.pub`), key ID
   `3F83018CB5B88CA2`, rotated on 2026-12-08. The public key is committed in
   `plugins.updater.pubkey`; the old `download-album` development key is retired.
 - Repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set.
 - CI runs `cargo fmt --check`, clippy, tests and `node --check` on every push
-  and pull request; the `v0.1.0` run passed.
+  and pull request.
 - The release workflow attaches the portable `grab_album.exe` on Windows next
   to the MSI/NSIS installers, Linux bundles and macOS universal DMG.
+- The release is a draft until manually published; only published releases are
+  visible to `latest.json`.
+- A handful of assets have been downloaded; no issues have been reported.
 
-Still recommended after the first release:
+## Roadmap
 
-1. **OS code signing** (optional). Installers are not signed, so Windows
-   SmartScreen and macOS Gatekeeper warn on first install unless a code-signing
-   certificate is added.
-2. **Clean-machine smoke test.** Install the MSI/NSIS on a clean Windows machine
-   and run once with no `yt-dlp` or `ffmpeg` on `PATH`.
-3. **Verify the update path** with a second version: confirm the title-bar pill
-   appears, install the update, and check that the app relaunches at the new
-   version.
+Ordered by what most affects whether the shipped app works for someone else.
 
-## Next steps
+### P0 — validate and fix what is already shipped
 
-Ordered, nearest first:
+1. **Exercise the self-update path.** Bump both version fields to `0.1.1`, tag,
+   let the workflow build, publish, then update an installed `0.1.0` copy.
+   Confirm the title-bar pill, the install, the relaunch and the new version.
+   This is the only end-to-end test of the rotated signing key.
+   _Effort: 1–2 h._
+2. **Fix the macOS first run.** Either add a trusted macOS ffmpeg source to
+   `tools::download_ffmpeg`, or mark macOS as "bring your own ffmpeg" in the
+   README and release notes and fix `Tools::require()` so it says
+   `brew install ffmpeg` instead of pretending auto-install exists.
+   _Effort: 30 min for messaging; 2–4 h for auto-install._
+3. **Clean-machine Windows test.** Install the MSI/NSIS on a VM with no
+   `yt-dlp`/`ffmpeg` on `PATH`; check WebView2, tool bootstrap, a full album,
+   the music folder, and the log/error states.
+   _Effort: 1 h._
+4. **Keep the docs honest.** The README/RELEASING/PROJECT_STATE pass in this
+   commit fixes the known inaccuracies; repeat it when behavior changes.
 
-1. **Verify the update path** by cutting `v0.1.1` and updating an installed
-   `v0.1.0` copy.
-2. **In-app settings** — format picker and lyrics toggle in the Settings drawer,
-   written to the user config instead of hand-editing TOML.
-3. **Linux packaging** — verify tool lookup, ffmpeg extraction and the music
-   folder in the released AppImage/deb/rpm.
-4. **macOS build** — verify `open` and music paths in the universal DMG, and add
-   an automatic ffmpeg source or a clear Homebrew prompt.
+### P1 — quality of life
 
-## Next functionalities
+5. **In-app settings.** Format picker, lyrics toggle and music-folder picker,
+   written to the user `config.toml` through a new `save_settings` command
+   (atomic write, clamped values, no restart). This removes the main reason to
+   hand-edit TOML.
+   _Effort: 4–6 h._
+6. **Track-match safeguards.** Compare the downloaded duration from `ffprobe`
+   with the MusicBrainz track length; reject a mismatch over ~10 s and try the
+   next result. Prefer official artist/Topic channels, and add a "wrong track?"
+   override that lets the user paste a YouTube URL for one track.
+   _Effort: 4–8 h._
+7. **Cancel/pause an album download.** Add a cancellation token, kill the
+   running `yt-dlp` child, and leave the `.part` staging file cleanup in place.
+   _Effort: 3–5 h._
+8. **Linux smoke test.** Run the AppImage and a deb install on a clean distro
+   or container; verify WebKitGTK, `tar`/`xz`, the music directory and the
+   updater.
+   _Effort: 2–3 h._
 
-Candidates, not yet scheduled:
+### P2 — later, only if the app gets real use
 
-- Per-track retry and resume for failed YouTube matches, plus a manual match
-  override before retrying.
-- Artist overrides for compilations and featured tracks (album artist vs track
-  artist is already tagged correctly).
-- A download queue for several albums, with a compact history view.
-- Cover Art Archive fallback to release-group art when a release has no cover.
-- Optional `.lrc` sidecar files for players that do not read tag lyrics.
-- Cancel or pause an in-flight album download.
-- Cache resolved YouTube video IDs to speed up re-runs and reduce `403`s.
+9. **Persistent search/discography cache** so repeat lookups and outages are
+   survivable; honour `Retry-After` and back off longer for downloads.
+10. **Download queue and history** for several albums.
+11. **Per-track retry/resume** and a manual match override for failures.
+12. **Cover Art Archive fallback** to release-group art when a release has no
+    cover.
+13. **Optional `.lrc` sidecars** for players that do not read tag lyrics.
+14. **Cache resolved YouTube video IDs** to speed up re-runs and reduce `403`s.
+15. **Release automation**: a version-sync test (Cargo vs `tauri.conf.json`),
+    a Linux/macOS compile job in CI, and a release checklist.
+16. **OS code signing** if the app is distributed beyond friends; it costs
+    money and is not planned.
 
 ## Known issues
 
-- MusicBrainz intermittently returns `503`; retries and deadlines absorb it, but
-  a cold lookup can take a few seconds.
-- `yt-dlp` is GPL-licensed; review obligations before redistributing it.
-- Windows requires the WebView2 runtime (normally present on modern systems).
-  The portable `grab_album.exe` relies on it; the installer can install it.
+- **MusicBrainz outages** (`503`) block lookups; there is no persistent cache.
+  Verified globally on 2026-12-11.
+- **macOS cannot download out of the box**: `ffmpeg` auto-install is not
+  implemented for macOS.
+- **The self-update flow has never been run** against an installed copy.
+- **No cancel/pause** for an in-flight album; a download runs to completion.
+- **No duration verification**, so `ytsearch1:` can pick a live version, cover,
+  or lyric video.
+- **Installers are not OS-code-signed**, so SmartScreen/Gatekeeper warnings are
+  expected.
+- **Portable exe update behavior is untested**; it may install the app when it
+  updates.
+- Windows requires WebView2 (normally present; the installer can add it).
+- Linux packaging assumes WebKitGTK and `tar`/`xz`; AppImage runtime has not
+  been exercised.
 - Updater artifacts require the signing key; a bare `cargo build` does not
   produce an installable/updatable bundle.
-- Installers are not OS-code-signed, so SmartScreen/Gatekeeper warnings are
-  expected until a code-signing certificate is added.
-- Automatic ffmpeg setup is Windows/Linux only. macOS users need Homebrew or
-  `FFMPEG_PATH` for now.
+- `yt-dlp` is GPL-licensed; review obligations before redistributing it.
 - ffmpeg's MP3 muxer writes lyrics as `TXXX:USLT`, so MP3 files get a real
   `USLT` frame from a small `lofty` pass after ffmpeg finishes.
+
+## Repository hygiene
+
+- The two pre-decision exploration documents now live in
+  [`docs/archive/`](docs/archive/README.md) and are clearly marked as
+  historical. They are no longer part of the main documentation.
+- `Capture.PNG`, `ui.png`, `skills-lock.json`, `.agents/`, `lyrics-embedder/`
+  and build output are local-only and git-ignored.
+- All local feature branches are merged into `master`; they can be deleted.
