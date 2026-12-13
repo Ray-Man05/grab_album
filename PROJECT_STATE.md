@@ -25,7 +25,7 @@ logic in the backend.
 |---|---|
 | Repository | Public, MIT, `Ray-Man05/grab_album` |
 | Release | [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0) published 2026-12-07 |
-| CI | Green: fmt, clippy, 78 tests, `node --check` |
+| CI | Green: fmt, clippy, 79 tests, `node --check` |
 | Windows | Works; download, tool setup, signing and portable exe verified |
 | Linux | Bundles build; **not smoke-tested** on a real desktop |
 | macOS | DMG builds; **ffmpeg is not auto-installed**, so a fresh Mac cannot download until it is installed |
@@ -286,7 +286,7 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 - The portable exe starts cleanly.
 - CI passed on `master`; the release workflow passed on Windows, Linux and
   macOS.
-- `cargo test`: 78 passed, 4 ignored (live/e2e probes).
+- `cargo test`: 79 passed, 4 ignored (live/e2e probes).
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
   `node --check src/frontend/main.js` are clean.
 - Album lookup, language editions, tags, cover art, lyrics, multi-format
@@ -301,6 +301,13 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
   media host while every other track downloaded. The same video downloaded in
   12.6 s with the same arguments minutes later. Failed tracks are now retried up
   to three times, and each attempt gets fresh stream URLs.
+- **Album re-download (BUG-001/005/006)**: on 2026-12-13, *The Sickness* was
+  re-downloaded with **Overwrite**: 12 of 12 tracks written, every one an
+  official audio upload, "Down With the Sickness" at 4:38.7, `cover.jpg`
+  (500×500) saved and embedded. Heartbeat lines appeared on slower tracks. A
+  forced first-attempt `403` logged `Retrying the track (2/3).` and the track
+  completed on that retry. A **Keep** re-run downloaded nothing and finished
+  with "no new files; 12 track(s) already present" instead of claiming writes.
 - Automatic managed-tool download and the signed local bundle were verified.
 
 ### Not verified yet
@@ -329,13 +336,12 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
   retry control are unit-tested, but not yet exercised on a genuinely
   interrupted connection.
 - **Keep/overwrite prompt**: the existing-file count and the replace move are
-  unit-tested, and the built app replaced 11 of 12 tracks on 2026-12-13 while
-  the failing track kept its old file. The prompt has not been checked on Linux
-  or macOS.
+  unit-tested, and the built app replaced 12 of 12 tracks on 2026-12-13. The
+  **Keep** branch and the prompt on Linux/macOS are still untested.
 - **Slow-link recovery (BUG-005)**: the bounded runner, heartbeat and
-  retry-after-failed-update path are unit-tested; the next real re-download on
-  the slow link still has to confirm a track completes or fails within the
-  bounded time.
+  retry-after-failed-update path are unit-tested; the 2026-12-13 album run
+  showed heartbeat lines and completed, but not on a deliberately throttled
+  link.
 - **403 retry (BUG-006)**: a forced first-attempt `403` in the built app logged
   the retry and downloaded the track on attempt 2; a natural `403` has not been
   seen since the fix.

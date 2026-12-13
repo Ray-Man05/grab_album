@@ -25,12 +25,12 @@ reported verbally and written down the same day.
 
 | ID | Album / area | Symptom | Severity | Status | Reported | Fixed |
 |---|---|---|---|---|---|---|
-| [BUG-001](#bug-001--the-sickness--disturbed) | *The Sickness* — Disturbed | Missing cover art; "Down with the Sickness" is the 3:37 edit instead of the 4:38 album version | High | Fix in progress | 2026-12-13 | — |
+| [BUG-001](#bug-001--the-sickness--disturbed) | *The Sickness* — Disturbed | Missing cover art; "Down with the Sickness" is the 3:37 edit instead of the 4:38 album version | High | Fixed on branch | 2026-12-13 | — |
 | [BUG-002](#bug-002--indestructible--disturbed) | *Indestructible* — Disturbed | Low-resolution cover; tracks start with a spoken disclaimer; whole album sounds low quality | High | Fix in progress | 2026-12-13 | — |
 | [BUG-003](#bug-003--glow--countless-skies) | *Glow* — Countless Skies | No cover art | Medium | Fix in progress | 2026-12-13 | — |
 | [BUG-004](#bug-004--new-dawn--countless-skies) | *New Dawn* — Countless Skies | Lyrics for "Ethereal" are not accurate | Low | Won't fix (LRCLIB data) | 2026-12-13 | — |
-| [BUG-005](#bug-005--all-downloads--slow-link-stall) | All downloads | A matched track hangs for minutes, then fails after the yt-dlp update also times out | High | Fix in progress | 2026-12-13 | — |
-| [BUG-006](#bug-006--all-downloads--403-on-video-data) | All downloads | A matched track fails with `HTTP Error 403: Forbidden` while every other track downloads | High | Fix in progress | 2026-12-13 | — |
+| [BUG-005](#bug-005--all-downloads--slow-link-stall) | All downloads | A matched track hangs for minutes, then fails after the yt-dlp update also times out | High | Fixed on branch | 2026-12-13 | — |
+| [BUG-006](#bug-006--all-downloads--403-on-video-data) | All downloads | A matched track fails with `HTTP Error 403: Forbidden` while every other track downloads | High | Fixed on branch | 2026-12-13 | — |
 
 ## Cross-cutting themes
 
@@ -78,7 +78,7 @@ Worth reading before fixing individual entries:
 | **ID** | BUG-001 |
 | **Reported** | 2026-12-13 |
 | **Severity** | High |
-| **Status** | Open |
+| **Status** | Fixed on branch (pending merge) |
 | **Area** | Artwork, track matching |
 | **Album** | *The Sickness* — Disturbed (2000) |
 | **Affected tracks** | "Down with the Sickness" (confirmed); check the rest of the album |
@@ -130,11 +130,12 @@ Worth reading before fixing individual entries:
 
 **Verification**
 
-- [ ] Delete the album folder, then re-download (existing files are skipped).
-- [ ] Cover present and embedded. (500 px is the archive's maximum for this
-      release group; the XE pressing is the only 1200 px scan.)
-- [ ] "Down with the Sickness" is 4:38 (±2 s).
-- [ ] Re-running the album is idempotent (no duplicate downloads).
+- [x] Album re-downloaded with **Overwrite** on 2026-12-13: `cover.jpg` present
+      (500×500) and an attached picture stream in the `.opus` file.
+- [x] "Down with the Sickness" is 4:38.7 (`ffprobe` 278.74 s), and every track
+      matched an official audio upload.
+- [x] Re-running the album with **Keep** downloaded nothing and logged
+      "no new files; 12 track(s) already present".
 
 ---
 
@@ -317,7 +318,7 @@ Worth reading before fixing individual entries:
 | **ID** | BUG-005 |
 | **Reported** | 2026-12-13 |
 | **Severity** | High |
-| **Status** | Fix in progress |
+| **Status** | Fixed on branch (pending merge) |
 | **Area** | Download / network handling |
 | **Album** | *The Sickness* — Disturbed (observed on a re-download) |
 | **Affected tracks** | "Down With the Sickness" (observed); any track on a slow link |
@@ -378,9 +379,9 @@ Worth reading before fixing individual entries:
       flags are fine.
 - [x] `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt
       --check` and `node --check` are clean.
-- [ ] Re-run the album on a genuinely slow/bursty link: expect either a
-      completed track or a bounded failure with heartbeat lines, and the next
-      track still starting.
+- [x] Re-ran the album on 2026-12-13 over the same bursty link: all 12 tracks
+      completed, heartbeat lines appeared on slower tracks, and track 4
+      ("Down With the Sickness", 4:39) downloaded on the first attempt.
 
 ---
 
@@ -391,7 +392,7 @@ Worth reading before fixing individual entries:
 | **ID** | BUG-006 |
 | **Reported** | 2026-12-13 |
 | **Severity** | High |
-| **Status** | Fix in progress |
+| **Status** | Fixed on branch (pending merge) |
 | **Area** | Download / network handling |
 | **Album** | *The Sickness* — Disturbed (observed on a re-download) |
 | **Affected tracks** | "Down With the Sickness" (observed); any track whose stream URL is stale or denied |
@@ -438,7 +439,7 @@ the next request.
       (12.6 s).
 - [x] The album completed 11 of 12 tracks in the same run; only the 403 track
       failed before the fix.
-- [x] `cargo test` (78 passed, 4 ignored), `cargo clippy --all-targets -- -D
+- [x] `cargo test` (79 passed, 4 ignored), `cargo clippy --all-targets -- -D
       warnings` and `cargo fmt --check` are clean.
 - [x] Built-app run: a forced first-attempt `403` (test wrapper around the real
       yt-dlp) logged `yt-dlp failed — checking for an update, then retrying the
