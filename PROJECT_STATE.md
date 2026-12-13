@@ -25,7 +25,7 @@ logic in the backend.
 |---|---|
 | Repository | Public, MIT, `Ray-Man05/grab_album` |
 | Release | [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0) published 2026-12-07 |
-| CI | Green: fmt, clippy, 73 tests, `node --check` |
+| CI | Green: fmt, clippy, 74 tests, `node --check` |
 | Windows | Works; download, tool setup, signing and portable exe verified |
 | Linux | Bundles build; **not smoke-tested** on a real desktop |
 | macOS | DMG builds; **ffmpeg is not auto-installed**, so a fresh Mac cannot download until it is installed |
