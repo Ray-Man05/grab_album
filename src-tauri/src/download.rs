@@ -690,6 +690,12 @@ const YT_DLP_FRAGMENT_RETRIES: &str = "5";
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(180);
 const TRACK_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// Attempts per track. YouTube answers a stale or rate-limited stream URL with
+/// `HTTP 403` ("unable to download video data") and does not retry it itself;
+/// each attempt extracts fresh stream URLs, which is what clears a 403. The
+/// first failed track of an album also checks for a yt-dlp update first.
+const TRACK_ATTEMPTS: u32 = 3;
+
 /// Tracks the album length by this many seconds are treated as a different
 /// recording (single edit, preview, extended mix).
 const DURATION_HARD_LIMIT: f64 = 45.0;
@@ -1122,34 +1128,48 @@ fn download_one(
     let mut output = run_yt_dlp(app, &tools.yt_dlp, &ffmpeg_dir, &target, &scratch, audio)?;
     let mut raw = scratch.join(format!("track.{}", audio.extension()));
 
-    // YouTube breaks yt-dlp regularly and a CDN read can fail once. After a
-    // failed track the app updates yt-dlp once per album and retries the
-    // download **even when the update fails**: the reported stall happened
-    // because a timed-out GitHub check skipped the retry, and the old code
-    // then gave up on a transient googlevideo error.
-    if (!output.status.success() || !raw.is_file()) && !*yt_dlp_refreshed {
-        *yt_dlp_refreshed = true;
+    // Retry a failed download a couple of times. YouTube's 403 ("unable to
+    // download video data") is fatal to yt-dlp but usually means the stream URL
+    // it extracted is stale or was denied; a new extraction gets a new URL.
+    // The first failure of an album also checks for a yt-dlp update once, and
+    // the retry happens even when that update fails (the reported stall).
+    let mut attempt = 1;
+    while (!output.status.success() || !raw.is_file()) && attempt < TRACK_ATTEMPTS {
+        attempt += 1;
+        if !*yt_dlp_refreshed {
+            *yt_dlp_refreshed = true;
+            emit(
+                app,
+                "tools",
+                0,
+                0,
+                "yt-dlp failed — checking for an update, then retrying the track…",
+            );
+            match tools::update_yt_dlp(app) {
+                Ok(()) => {
+                    if let Ok(fresh) = Tools::require() {
+                        *tools = fresh;
+                    }
+                }
+                Err(err) => emit(
+                    app,
+                    "tools",
+                    0,
+                    0,
+                    format!("Update skipped ({err}); retrying the track anyway…"),
+                ),
+            }
+        } else {
+            // Give a rate-limited CDN a moment before asking for new URLs.
+            std::thread::sleep(Duration::from_secs(2));
+        }
         emit(
             app,
             "tools",
             0,
             0,
-            "yt-dlp failed — checking for an update, then retrying the track…",
+            format!("Retrying the track ({attempt}/{TRACK_ATTEMPTS})…"),
         );
-        match tools::update_yt_dlp(app) {
-            Ok(()) => {
-                if let Ok(fresh) = Tools::require() {
-                    *tools = fresh;
-                }
-            }
-            Err(err) => emit(
-                app,
-                "tools",
-                0,
-                0,
-                format!("Update skipped ({err}); retrying the track anyway…"),
-            ),
-        }
         let _ = std::fs::remove_dir_all(&scratch);
         std::fs::create_dir_all(&scratch).map_err(|e| format!("could not create temp dir: {e}"))?;
         output = run_yt_dlp(app, &tools.yt_dlp, &ffmpeg_dir, &target, &scratch, audio)?;
