@@ -60,6 +60,10 @@ current roadmap.
 Files land in your system Music folder (usually `~/Music`); the resolved path is
 shown in the footer tooltip. It is not configurable in the app yet.
 
+If that album folder already contains tracks, the app asks before touching them:
+**Keep** leaves the existing files and downloads only what is missing;
+**Overwrite** replaces every track and refreshes `cover.jpg`.
+
 `yt-dlp` and, on Windows and Linux, `ffmpeg` are installed into the app data
 directory on first run if they are not already on `PATH`. On macOS, install
 `ffmpeg` once with Homebrew first.

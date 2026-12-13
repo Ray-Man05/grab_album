@@ -15,10 +15,11 @@ Timestamps are local dates (`YYYY-MM-DD`); add a time (`YYYY-MM-DD HH:MM`) when
 it matters. Dates before 2026-12-13 are not recorded — the issues below were
 reported verbally and written down the same day.
 
-> **Active branch:** `fix/reported-issues`. It carries the fixes for BUG-001 to
-> BUG-004 plus the tool-download retry/resume fix. The **Fixed** column stays
-> blank until the branch lands on `master`; the sections below record what the
-> branch changed and how to verify it.
+> **Active branch:** `fix/album-matching-and-redownload`. It carries the fixes
+> for BUG-001 to BUG-004, the tool-download retry/resume fix, and the
+> keep/overwrite prompt for albums that are already on disk. The **Fixed**
+> column stays blank until the branch lands on `master`; the sections below
+> record what the branch changed and how to verify it.
 
 ## Summary
 
@@ -51,6 +52,12 @@ Worth reading before fixing individual entries:
    the first one. BUG-004 is closed as `Won't fix`: all three LRCLIB records for
    "Ethereal" carry byte-identical lyrics, so there is no better version to
    select.
+4. **A re-download used to keep stale files silently.** The pipeline skipped any
+   track file that already existed and reused `cover.jpg`, so trying an album
+   again after a fix could leave the bad audio in place. It now stops before
+   writing, reports how many tracks are already in the folder, and the UI offers
+   **Keep** (download only missing tracks) or **Overwrite** (replace every track
+   and refresh the artwork). Nothing is replaced without that choice.
 
 ## Details
 

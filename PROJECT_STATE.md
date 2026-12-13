@@ -1,7 +1,7 @@
 # Grab Album — Project State
 
 _Last updated: 2026-12-13 · v0.1.0 (published) · default branch `master` ·
-open fixes on `fix/reported-issues`_
+open fixes on `fix/album-matching-and-redownload`_
 
 ## What it is
 
@@ -25,7 +25,7 @@ logic in the backend.
 |---|---|
 | Repository | Public, MIT, `Ray-Man05/grab_album` |
 | Release | [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0) published 2026-12-07 |
-| CI | Green: fmt, clippy, 74 tests, `node --check` |
+| CI | Green: fmt, clippy, 76 tests, `node --check` |
 | Windows | Works; download, tool setup, signing and portable exe verified |
 | Linux | Bundles build; **not smoke-tested** on a real desktop |
 | macOS | DMG builds; **ffmpeg is not auto-installed**, so a fresh Mac cannot download until it is installed |
@@ -62,7 +62,13 @@ src-tauri/config.toml  tunable defaults
   the first ranked hit) resolves the album's pressing and then its tracklist.
 - `plan` — release details give the ordered tracklist.
 - `track` / `skip` / `track-done` / `track-error` — per-track work.
-  Existing files are skipped, so re-running an album is cheap.
+  Files kept by the **Keep** choice are skipped, so re-running an album is cheap.
+- `existing` — before writing, the pipeline counts tracks already in the target
+  folder. If any exist and the UI has not chosen a policy, nothing is written:
+  the app reports the count and the status panel offers **Keep** (download only
+  missing tracks) or **Overwrite** (replace every track and re-fetch
+  `cover.jpg`). An overwrite swaps files only after the new track is fully
+  tagged, so a failed download never destroys the old copy.
 - `artwork` — front cover from the Cover Art Archive, saved as `cover.jpg`.
   The app tries a 1200 px release image, the full scan, then the release-group
   image before giving up.
@@ -272,7 +278,7 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 - The portable exe starts cleanly.
 - CI passed on `master`; the release workflow passed on Windows, Linux and
   macOS.
-- `cargo test`: 63 passed, 4 ignored (live/e2e probes).
+- `cargo test`: 76 passed, 4 ignored (live/e2e probes).
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
   `node --check src/frontend/main.js` are clean.
 - Album lookup, language editions, tags, cover art, lyrics, multi-format
@@ -305,6 +311,9 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 - **Tool download recovery on a real slow link**: resume/retry and the footer
   retry control are unit-tested, but not yet exercised on a genuinely
   interrupted connection.
+- **Keep/overwrite prompt**: the existing-file count and the replace move are
+  unit-tested, but the button flow has not been clicked through in the built
+  app yet.
 
 ## Platform support
 
