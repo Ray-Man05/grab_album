@@ -1049,6 +1049,28 @@ input.error-input {
   color: var(--muted);
 }
 
+/* Inline keep/overwrite choice for an album that is already on disk. */
+.status-choice {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: -2px;
+}
+
+.status-choice[hidden] {
+  display: none;
+}
+
+.status-choice .choice-text {
+  margin-right: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.status-choice .btn-ghost {
+  align-self: center;
+}
+
 .progress {
   height: 2px;
   width: 100%;

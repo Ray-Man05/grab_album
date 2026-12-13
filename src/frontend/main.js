@@ -30,6 +30,9 @@
   const statusSpinner = document.getElementById("status-spinner");
   const progressBar = document.getElementById("progress-bar");
   const logEl = document.getElementById("log");
+  const statusChoice = document.getElementById("status-choice");
+  const keepFilesBtn = document.getElementById("keep-files");
+  const overwriteFilesBtn = document.getElementById("overwrite-files");
   const openFolderBtn = document.getElementById("open-folder");
   const envDot = document.getElementById("env-dot");
   const envText = document.getElementById("env-text");
@@ -1244,6 +1247,7 @@
   // -------------------------------------------------------------------------
   let busy = false;
   let lastDestination = "";
+  let pendingDownload = null; // { command, args } awaiting a keep/overwrite choice
 
   function setBusy(isBusy) {
     busy = isBusy;
@@ -1255,6 +1259,61 @@
     coverArtToggle.disabled = isBusy;
     updateYtdlpBtn.disabled = isBusy;
     checkUpdateBtn.disabled = isBusy;
+    keepFilesBtn.disabled = isBusy;
+    overwriteFilesBtn.disabled = isBusy;
+  }
+
+  function showChoice(show) {
+    statusChoice.hidden = !show;
+    if (show) keepFilesBtn.focus();
+  }
+
+  // Run one download request. `overwrite` stays null until the user picks:
+  // false keeps existing tracks (only missing ones download), true replaces them.
+  async function runDownload(request, overwrite = null) {
+    setBusy(true);
+    showStatus(true);
+    pendingDownload = null;
+    showChoice(false);
+    openFolderBtn.hidden = true;
+
+    try {
+      const args = { ...request.args };
+      if (overwrite !== null) args.overwrite = overwrite;
+      const summary = await invoke(request.command, args);
+
+      const existing = summary.existing || 0;
+      if (overwrite === null && existing > 0) {
+        // Nothing was downloaded; the backend stopped so the user can decide.
+        pendingDownload = request;
+        lastDestination = summary.destination || lastDestination;
+        setStatus("Album already in your library", {
+          count: `${existing} track${existing === 1 ? "" : "s"}`,
+        });
+        showChoice(true);
+        log("Choose Keep to leave the existing files, or Overwrite to replace them.");
+        return;
+      }
+
+      lastDestination = summary.destination || "";
+      const failed = Array.isArray(summary.failed) ? summary.failed : [];
+      if (failed.length) {
+        setStatus(
+          `Finished with ${failed.length} failed track${failed.length === 1 ? "" : "s"}`,
+          { count: `${summary.downloaded} saved`, progress: 100, error: false }
+        );
+        failed.forEach((entry) => log(`FAILED: ${entry}`));
+      } else {
+        setStatus("Finished", { count: `${summary.downloaded} tracks`, progress: 100 });
+      }
+      log(`Saved to ${summary.destination}`);
+      openFolderBtn.hidden = !lastDestination;
+    } catch (err) {
+      setStatus(String(err), { progress: 0, error: true });
+      log(`ERROR: ${err}`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function onSubmit(event) {
@@ -1307,58 +1366,61 @@
         : `Looking up "${album}"${artist ? ` by ${artist}` : ""}`
     );
 
-    try {
-      let summary;
-      if (unifiedMode) {
-        if (selectedRelease && normalize(query) === normalize(selectedLabel)) {
-          summary = await invoke("download_album_group", {
+    let request;
+    if (unifiedMode) {
+      if (selectedRelease && normalize(query) === normalize(selectedLabel)) {
+        request = {
+          command: "download_album_group",
+          args: {
             mbid: selectedRelease.id,
             releaseId: selectedRelease.release_id || null,
             coverArt,
-          });
-        } else {
-          summary = await invoke("download_album_combined", { query, coverArt });
-        }
+          },
+        };
       } else {
-        const picked =
-          selectedAlbum && normalize(album) === normalize(selectedAlbumLabel)
-            ? selectedAlbum
-            : null;
-        summary = picked
-          ? await invoke("download_album_group", {
+        request = { command: "download_album_combined", args: { query, coverArt } };
+      }
+    } else {
+      const picked =
+        selectedAlbum && normalize(album) === normalize(selectedAlbumLabel)
+          ? selectedAlbum
+          : null;
+      request = picked
+        ? {
+            command: "download_album_group",
+            args: {
               mbid: picked.id,
               releaseId: picked.release_id || null,
               coverArt,
-            })
-          : await invoke("download_album", {
+            },
+          }
+        : {
+            command: "download_album",
+            args: {
               artist,
               album,
               artistId: selectedArtistId || null,
               coverArt,
-            });
-      }
-      lastDestination = summary.destination || "";
-      const failed = Array.isArray(summary.failed) ? summary.failed : [];
-      if (failed.length) {
-        setStatus(
-          `Finished with ${failed.length} failed track${failed.length === 1 ? "" : "s"}`,
-          { count: `${summary.downloaded} saved`, progress: 100, error: false }
-        );
-        failed.forEach((entry) => log(`FAILED: ${entry}`));
-      } else {
-        setStatus("Finished", { count: `${summary.downloaded} tracks`, progress: 100 });
-      }
-      log(`Saved to ${summary.destination}`);
-      openFolderBtn.hidden = !lastDestination;
-    } catch (err) {
-      setStatus(String(err), { progress: 0, error: true });
-      log(`ERROR: ${err}`);
-    } finally {
-      setBusy(false);
+            },
+          };
     }
+
+    await runDownload(request);
   }
 
   form.addEventListener("submit", onSubmit);
+
+  keepFilesBtn.addEventListener("click", () => {
+    if (!pendingDownload || busy) return;
+    log("Keeping existing files.");
+    void runDownload(pendingDownload, false);
+  });
+
+  overwriteFilesBtn.addEventListener("click", () => {
+    if (!pendingDownload || busy) return;
+    log("Replacing existing files.");
+    void runDownload(pendingDownload, true);
+  });
 
   openFolderBtn.addEventListener("click", async () => {
     if (!lastDestination) return;

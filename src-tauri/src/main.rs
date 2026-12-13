@@ -111,6 +111,7 @@ async fn download_album(
     artist_id: Option<String>,
     album: String,
     cover_art: Option<bool>,
+    overwrite: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     let artist = artist.trim().to_string();
     let album = album.trim().to_string();
@@ -118,7 +119,7 @@ async fn download_album(
         return Err("Please enter both an artist and an album.".into());
     }
     let mb = client(&state)?;
-    download::download(app, mb, artist, artist_id, album, cover_art).await
+    download::download(app, mb, artist, artist_id, album, cover_art, overwrite).await
 }
 
 /// Download an album the UI already picked from the unified dropdown.
@@ -129,6 +130,7 @@ async fn download_album_group(
     mbid: String,
     release_id: Option<String>,
     cover_art: Option<bool>,
+    overwrite: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     let mbid = mbid.trim().to_string();
     if mbid.is_empty() {
@@ -141,8 +143,10 @@ async fn download_album_group(
         .map(|id| id.trim().to_string())
         .filter(|id| !id.is_empty())
     {
-        Some(release_id) => download::download_release(app, mb, release_id, cover_art).await,
-        None => download::download_release_group(app, mb, mbid, cover_art).await,
+        Some(release_id) => {
+            download::download_release(app, mb, release_id, cover_art, overwrite).await
+        }
+        None => download::download_release_group(app, mb, mbid, cover_art, overwrite).await,
     }
 }
 
@@ -153,6 +157,7 @@ async fn download_album_combined(
     state: State<'_, MbState>,
     query: String,
     cover_art: Option<bool>,
+    overwrite: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     let query = query.trim().to_string();
     if query.is_empty() {
@@ -161,8 +166,10 @@ async fn download_album_combined(
     let mb = client(&state)?;
     let best = mb.choose_combined_target(&query).await?;
     match best.release_id {
-        Some(release_id) => download::download_release(app, mb, release_id, cover_art).await,
-        None => download::download_release_group(app, mb, best.id, cover_art).await,
+        Some(release_id) => {
+            download::download_release(app, mb, release_id, cover_art, overwrite).await
+        }
+        None => download::download_release_group(app, mb, best.id, cover_art, overwrite).await,
     }
 }
 

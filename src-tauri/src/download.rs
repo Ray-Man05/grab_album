@@ -33,6 +33,10 @@ pub struct DownloadSummary {
     pub destination: String,
     pub downloaded: usize,
     pub failed: Vec<String>,
+    /// Tracks already present when the run started. When this is non-zero and
+    /// the caller did not choose an overwrite policy, nothing was downloaded and
+    /// the UI asks whether to keep or replace the files.
+    pub existing: usize,
 }
 
 /// Release-level values written into every track's tags.
@@ -193,6 +197,7 @@ pub async fn download(
     artist_id: Option<String>,
     album: String,
     cover_art: Option<bool>,
+    overwrite: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     emit(&app, "lookup", 0, 0, "Searching MusicBrainz…");
 
@@ -209,8 +214,8 @@ pub async fn download(
     })?;
 
     match best.release_id {
-        Some(release_id) => download_release(app, mb, release_id, cover_art).await,
-        None => download_release_group(app, mb, best.id, cover_art).await,
+        Some(release_id) => download_release(app, mb, release_id, cover_art, overwrite).await,
+        None => download_release_group(app, mb, best.id, cover_art, overwrite).await,
     }
 }
 
@@ -220,13 +225,14 @@ pub async fn download_release_group(
     mb: MusicBrainz,
     release_group: String,
     cover_art: Option<bool>,
+    overwrite: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     emit(&app, "lookup", 0, 0, "Choosing the best edition…");
     let mbid = mb
         .resolve_release(&release_group)
         .await
         .map_err(|e| format!("Could not resolve that album: {e}"))?;
-    download_release(app, mb, mbid, cover_art).await
+    download_release(app, mb, mbid, cover_art, overwrite).await
 }
 
 /// Download one specific MusicBrainz release (a pressing chosen by
@@ -236,6 +242,7 @@ pub async fn download_release(
     mb: MusicBrainz,
     mbid: String,
     cover_art: Option<bool>,
+    overwrite: Option<bool>,
 ) -> Result<DownloadSummary, String> {
     let detail = mb
         .get_release(&mbid)
@@ -302,6 +309,35 @@ pub async fn download_release(
         format!("{} tracks found", tracks.len()),
     );
 
+    // A re-download must not silently replace files. Without a decision from
+    // the UI, report what is already there and stop; the frontend then offers
+    // "keep" (skip existing tracks) or "overwrite" (replace them).
+    let dest_dir = album_dir(&album_artist, &album_title);
+    let existing = existing_tracks(&tracks, &dest_dir, audio);
+    if existing > 0 && overwrite.is_none() {
+        emit(
+            &app,
+            "existing",
+            existing,
+            tracks.len(),
+            format!(
+                "{} of {} track(s) already in {}",
+                existing,
+                tracks.len(),
+                dest_dir.display()
+            ),
+        );
+        return Ok(DownloadSummary {
+            album: album_title,
+            artist: album_artist,
+            destination: dest_dir.display().to_string(),
+            downloaded: 0,
+            failed: Vec::new(),
+            existing,
+        });
+    }
+    let overwrite = overwrite.unwrap_or(false);
+
     let app_handle = app.clone();
     let join = tauri::async_runtime::spawn_blocking(move || {
         run_blocking(
@@ -314,12 +350,38 @@ pub async fn download_release(
             audio,
             lyrics_enabled,
             cover_art,
+            overwrite,
+            existing,
         )
     })
     .await
     .map_err(|e| format!("download worker crashed: {e}"))?;
 
     join
+}
+
+/// Folder that holds one album (`Music/Artist/Album`).
+fn album_dir(album_artist: &str, album_title: &str) -> PathBuf {
+    tools::music_root()
+        .join(sanitize_component(album_artist))
+        .join(sanitize_component(album_title))
+}
+
+/// On-disk name for a track, shared by the existing-file check and the writer.
+fn track_file_name(track: &PlannedTrack, audio: AudioFormat) -> String {
+    format!(
+        "{}.{}",
+        sanitize_component(&track.file_stem()),
+        audio.extension()
+    )
+}
+
+/// How many of `tracks` already have a finished file in `dir`.
+fn existing_tracks(tracks: &[PlannedTrack], dir: &Path, audio: AudioFormat) -> usize {
+    tracks
+        .iter()
+        .filter(|track| dir.join(track_file_name(track, audio)).is_file())
+        .count()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -333,6 +395,8 @@ fn run_blocking(
     audio: AudioFormat,
     lyrics_enabled: bool,
     cover_art: bool,
+    overwrite: bool,
+    existing: usize,
 ) -> Result<DownloadSummary, String> {
     let mut tools = Tools::require()?;
     let mut yt_dlp_refreshed = false;
@@ -342,16 +406,19 @@ fn run_blocking(
         None
     };
 
-    let dest_dir = tools::music_root()
-        .join(sanitize_component(album_artist))
-        .join(sanitize_component(album_title));
+    let dest_dir = album_dir(album_artist, album_title);
     std::fs::create_dir_all(&dest_dir)
         .map_err(|e| format!("Could not create {}: {e}", dest_dir.display()))?;
 
     // Album art (also embedded into every track).
     let cover_path = dest_dir.join("cover.jpg");
     let cover = if cover_art {
-        match fetch_cover(release_id, tags.release_group_id.as_deref(), &cover_path) {
+        match fetch_cover(
+            release_id,
+            tags.release_group_id.as_deref(),
+            &cover_path,
+            overwrite,
+        ) {
             Ok(path) => Some(path),
             Err(err) => {
                 emit(
@@ -384,14 +451,10 @@ fn run_blocking(
             format!("Downloading {}/{} — {}", index + 1, total, track.title),
         );
 
-        let file_name = format!(
-            "{}.{}",
-            sanitize_component(&track.file_stem()),
-            audio.extension()
-        );
+        let file_name = track_file_name(track, audio);
         let dest = dest_dir.join(&file_name);
 
-        if dest.is_file() {
+        if dest.is_file() && !overwrite {
             // Already there: keep it, but still count it.
             downloaded += 1;
             emit(
@@ -493,6 +556,7 @@ fn run_blocking(
         destination: dest_dir.display().to_string(),
         downloaded,
         failed,
+        existing,
     })
 }
 
@@ -558,12 +622,16 @@ fn fetch_cover_url(client: &reqwest::blocking::Client, url: &str) -> CoverFetch 
 /// Fetch the best available cover into `target`. A transient archive.org
 /// failure is retried once before moving to the next (smaller or release-group)
 /// source, so a single hiccup no longer leaves an album without artwork.
+///
+/// `refresh` re-downloads even when `target` exists, so an overwrite can pick
+/// up better art; if that download fails the previous image is kept.
 fn fetch_cover(
     release_id: &str,
     release_group_id: Option<&str>,
     target: &Path,
+    refresh: bool,
 ) -> Result<PathBuf, String> {
-    if target.is_file() {
+    if target.is_file() && !refresh {
         return Ok(target.to_path_buf());
     }
 
@@ -593,6 +661,11 @@ fn fetch_cover(
                 }
             }
         }
+    }
+
+    if target.is_file() {
+        // Keep the previous image rather than leaving the album without art.
+        return Ok(target.to_path_buf());
     }
 
     Err(last_error)
@@ -897,6 +970,20 @@ fn run_yt_dlp(
         .arg(target)
         .output()
         .map_err(|e| format!("could not run yt-dlp: {e}"))
+}
+
+/// Move the finished track into place. `std::fs::rename` refuses to replace an
+/// existing file on Windows, so an overwrite clears the old copy first (the new
+/// file is already fully written and tagged at this point).
+fn replace_file(staging: &Path, dest: &Path) -> std::io::Result<()> {
+    match std::fs::rename(staging, dest) {
+        Ok(()) => Ok(()),
+        Err(_) if dest.is_file() => {
+            std::fs::remove_file(dest)?;
+            std::fs::rename(staging, dest)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1233,7 +1320,7 @@ fn download_one(
 
     match tag_output {
         Ok(out) if out.status.success() && staging.is_file() => {
-            std::fs::rename(&staging, dest).map_err(|e| {
+            replace_file(&staging, dest).map_err(|e| {
                 let _ = std::fs::remove_file(&staging);
                 format!("could not move file into place: {e}")
             })?;
@@ -1504,6 +1591,62 @@ mod tests {
     fn music_root_is_absolute_or_fallback() {
         // Should never be empty; on Windows it resolves to %USERPROFILE%\Music.
         assert!(!tools::music_root().display().to_string().is_empty());
+    }
+
+    fn planned_track(number: u32, title: &str) -> PlannedTrack {
+        PlannedTrack {
+            disc: 1,
+            number,
+            title: title.to_string(),
+            artist: "Artist".to_string(),
+            artist_id: None,
+            artist_sort: None,
+            recording_id: None,
+            track_id: None,
+            isrc: None,
+            length_ms: None,
+            media_format: None,
+            multi_disc: false,
+        }
+    }
+
+    #[test]
+    fn existing_tracks_counts_only_the_chosen_format() {
+        let dir = std::env::temp_dir().join(format!("da_existing_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let tracks = vec![planned_track(1, "First"), planned_track(2, "Second")];
+        assert_eq!(existing_tracks(&tracks, &dir, AudioFormat::Opus), 0);
+
+        std::fs::write(dir.join("1. First.opus"), b"x").unwrap();
+        assert_eq!(existing_tracks(&tracks, &dir, AudioFormat::Opus), 1);
+
+        // A file in another format is not the track this run would write.
+        std::fs::write(dir.join("2. Second.mp3"), b"x").unwrap();
+        assert_eq!(existing_tracks(&tracks, &dir, AudioFormat::Opus), 1);
+        assert_eq!(existing_tracks(&tracks, &dir, AudioFormat::Mp3), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replace_file_swaps_an_existing_track() {
+        let dir = std::env::temp_dir().join(format!("da_replace_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let dest = dir.join("1. First.opus");
+        let staging = dir.join("1. First.part.opus");
+        std::fs::write(&dest, b"old").unwrap();
+        std::fs::write(&staging, b"new").unwrap();
+
+        replace_file(&staging, &dest).unwrap();
+
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
+        assert!(!staging.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
