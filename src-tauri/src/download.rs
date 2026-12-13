@@ -441,6 +441,7 @@ fn run_blocking(
 
     let total = tracks.len();
     let mut downloaded = 0usize;
+    let mut written = 0usize;
     let mut failed: Vec<String> = Vec::new();
 
     for (index, track) in tracks.iter().enumerate() {
@@ -504,6 +505,7 @@ fn run_blocking(
         ) {
             Ok(()) => {
                 downloaded += 1;
+                written += 1;
                 emit(
                     app,
                     "track-done",
@@ -548,7 +550,7 @@ fn run_blocking(
         "done",
         downloaded,
         total,
-        format!("Finished — {} file(s) written", downloaded),
+        finish_message(written, downloaded),
     );
 
     Ok(DownloadSummary {
@@ -559,6 +561,22 @@ fn run_blocking(
         failed,
         existing,
     })
+}
+
+/// Final log line. `present` counts tracks in the folder, while `written` only
+/// counts the ones fetched this run, so keeping an existing album does not
+/// claim to have written files.
+fn finish_message(written: usize, present: usize) -> String {
+    if written == 0 {
+        format!("Finished — no new files; {present} track(s) already present")
+    } else if written < present {
+        format!(
+            "Finished — {written} file(s) written, {} kept",
+            present - written
+        )
+    } else {
+        format!("Finished — {written} file(s) written")
+    }
 }
 
 /// Cover Art Archive URLs to try, best quality first. `front-1200` is a
@@ -1717,6 +1735,19 @@ mod tests {
         assert!(!staging.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finish_message_distinguishes_kept_from_written_tracks() {
+        assert_eq!(finish_message(12, 12), "Finished — 12 file(s) written");
+        assert_eq!(
+            finish_message(0, 12),
+            "Finished — no new files; 12 track(s) already present"
+        );
+        assert_eq!(
+            finish_message(5, 12),
+            "Finished — 5 file(s) written, 7 kept"
+        );
     }
 
     #[test]
