@@ -72,6 +72,10 @@ If that first download is interrupted, the app keeps the bytes it already has
 and resumes from there instead of starting over. When setup fails, click the
 tool status at the bottom left to retry it without restarting the app.
 
+If one track fails (for example `HTTP Error 403` from the stream host), the app
+checks for a `yt-dlp` update once and retries the track with fresh stream URLs.
+A track that still fails is reported on its own; the rest of the album continues.
+
 ## Configuration
 
 Defaults live in [`src-tauri/config.toml`](src-tauri/config.toml). To override

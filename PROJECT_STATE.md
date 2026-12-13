@@ -98,8 +98,9 @@ Every `yt-dlp` run — search, track download, update — goes through a bounded
 runner (`tools::run_bounded`). It drains both pipes, emits a heartbeat every
 15 s while the process is alive, and kills the process tree at 3 minutes
 (search/update) or 10 minutes (track). yt-dlp itself uses a 60 s socket timeout
-and five retries, which is what the slow-link report needed; a failed track is
-retried once after an update attempt even when that update fails.
+and five retries, which is what the slow-link report needed. A failed track is
+retried up to three times with fresh stream URLs, and the first failure of an
+album also checks for a yt-dlp update once, even when that update fails.
 
 Before the first download, `prepare_tools` installs anything missing. A dropped
 tool download resumes from the bytes already on disk and retries with backoff;
@@ -296,6 +297,10 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
   failure was a transient CDN stall. The code defect — skipping the retry when
   the yt-dlp update failed — is fixed, and every child process is now bounded
   with heartbeat logging.
+- **BUG-006 re-test**: a track failed with `HTTP Error 403: Forbidden` on the
+  media host while every other track downloaded. The same video downloaded in
+  12.6 s with the same arguments minutes later. Failed tracks are now retried up
+  to three times, and each attempt gets fresh stream URLs.
 - Automatic managed-tool download and the signed local bundle were verified.
 
 ### Not verified yet
@@ -324,12 +329,16 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
   retry control are unit-tested, but not yet exercised on a genuinely
   interrupted connection.
 - **Keep/overwrite prompt**: the existing-file count and the replace move are
-  unit-tested, but the button flow has not been clicked through in the built
-  app yet.
+  unit-tested, and the built app replaced 11 of 12 tracks on 2026-12-13 while
+  the failing track kept its old file. The prompt has not been checked on Linux
+  or macOS.
 - **Slow-link recovery (BUG-005)**: the bounded runner, heartbeat and
   retry-after-failed-update path are unit-tested; the next real re-download on
   the slow link still has to confirm a track completes or fails within the
   bounded time.
+- **403 retry (BUG-006)**: a forced first-attempt `403` in the built app logged
+  the retry and downloaded the track on attempt 2; a natural `403` has not been
+  seen since the fix.
 
 ## Platform support
 

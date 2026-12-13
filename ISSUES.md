@@ -30,6 +30,7 @@ reported verbally and written down the same day.
 | [BUG-003](#bug-003--glow--countless-skies) | *Glow* — Countless Skies | No cover art | Medium | Fix in progress | 2026-12-13 | — |
 | [BUG-004](#bug-004--new-dawn--countless-skies) | *New Dawn* — Countless Skies | Lyrics for "Ethereal" are not accurate | Low | Won't fix (LRCLIB data) | 2026-12-13 | — |
 | [BUG-005](#bug-005--all-downloads--slow-link-stall) | All downloads | A matched track hangs for minutes, then fails after the yt-dlp update also times out | High | Fix in progress | 2026-12-13 | — |
+| [BUG-006](#bug-006--all-downloads--403-on-video-data) | All downloads | A matched track fails with `HTTP Error 403: Forbidden` while every other track downloads | High | Fix in progress | 2026-12-13 | — |
 
 ## Cross-cutting themes
 
@@ -59,6 +60,12 @@ Worth reading before fixing individual entries:
    writing, reports how many tracks are already in the folder, and the UI offers
    **Keep** (download only missing tracks) or **Overwrite** (replace every track
    and refresh the artwork). Nothing is replaced without that choice.
+5. **A single `403` used to kill a track permanently.** YouTube answers a stale
+   or rate-limited stream URL with `HTTP 403: Forbidden` on the media host, not
+   on the page itself. yt-dlp does not retry that error, and the app only made
+   one download attempt per track, so a fresh URL was never requested. A failed
+   track is now retried up to three times; each attempt extracts new stream URLs
+   and the album still moves on if all attempts fail.
 
 ## Details
 
@@ -374,6 +381,70 @@ Worth reading before fixing individual entries:
 - [ ] Re-run the album on a genuinely slow/bursty link: expect either a
       completed track or a bounded failure with heartbeat lines, and the next
       track still starting.
+
+---
+
+### BUG-006 — All downloads — 403 on video data
+
+| Field | Value |
+|---|---|
+| **ID** | BUG-006 |
+| **Reported** | 2026-12-13 |
+| **Severity** | High |
+| **Status** | Fix in progress |
+| **Area** | Download / network handling |
+| **Album** | *The Sickness* — Disturbed (observed on a re-download) |
+| **Affected tracks** | "Down With the Sickness" (observed); any track whose stream URL is stale or denied |
+
+**Symptoms**
+
+- The matched track ("Down with the Sickness", official audio, 4:39) failed
+  immediately after selection with:
+  `ERROR: unable to download video data: HTTP Error 403: Forbidden`.
+- The failure appeared on the first track of the run; the remaining tracks
+  downloaded normally, so the video and album match were fine.
+
+**Evidence**
+
+- App log: `[09:16:59 PM] Failed Down With the Sickness: ERROR: unable to
+  download video data: HTTP Error 403: Forbidden`.
+- The exact video (`aEx8XyOvmnM`) downloaded in 12.6 s with the same yt-dlp
+  arguments minutes later, and the rest of the album completed in about four
+  minutes (tracks 5–12 written between 21:17:23 and 21:19:58).
+- `yt-dlp --version` reported `2026.12.12`; no format-specific error was
+  printed, only the media-host 403.
+
+**Cause**
+
+The stream URL extracted for the track was rejected by the media host, which is
+what YouTube does for an expired, rate-limited or client-mismatched URL. yt-dlp
+reports this as a non-retryable download error. The app made a single attempt per
+track, so it never extracted a fresh URL and gave up on a track that worked on
+the next request.
+
+**Fix** (branch `fix/album-matching-and-redownload`)
+
+- A track download is attempted up to `TRACK_ATTEMPTS` (3) times. Each attempt
+  wipes the scratch directory and runs yt-dlp again, which re-extracts stream
+  URLs.
+- The first failure of an album still checks yt-dlp for an update once; later
+  attempts wait 2 s before retrying, so a rate-limited host gets a short break.
+- The attempt number is logged (`Retrying the track (2/3)…`) and the album
+  continues to the next track when all attempts fail.
+
+**Verification**
+
+- [x] The exact video downloads successfully with the current yt-dlp and flags
+      (12.6 s).
+- [x] The album completed 11 of 12 tracks in the same run; only the 403 track
+      failed before the fix.
+- [x] `cargo test` (78 passed, 4 ignored), `cargo clippy --all-targets -- -D
+      warnings` and `cargo fmt --check` are clean.
+- [x] Built-app run: a forced first-attempt `403` (test wrapper around the real
+      yt-dlp) logged `yt-dlp failed — checking for an update, then retrying the
+      track…`, then `Retrying the track (2/3).`, and the track downloaded on the
+      retry.
+- [ ] A natural `403` has not occurred since the fix; watch the next real run.
 
 ---
 
