@@ -1627,6 +1627,53 @@ mod tests {
     }
 
     #[test]
+    fn official_upload_beats_music_video_and_lyric_reuploads() {
+        // Observed live for "Inside the Fire": the 5:00 music video and the
+        // lyric re-uploads sit above the 3:54 official upload in raw search
+        // order. The ranking must still choose the official one.
+        let hits = vec![
+            candidate(
+                "video",
+                "Disturbed - Inside The Fire [Official Music Video]",
+                300.0,
+                "Disturbed",
+                60_000_000,
+            ),
+            candidate(
+                "lyrics1",
+                "Disturbed - Inside The Fire HQ + Lyrics",
+                233.0,
+                "Pazi740",
+                1_000_000,
+            ),
+            candidate(
+                "official",
+                "Disturbed - Inside The Fire (Amended Video)",
+                234.0,
+                "Disturbed",
+                2_000_000,
+            ),
+            candidate(
+                "lyrics2",
+                "Inside the Fire - Disturbed Lyrics",
+                233.0,
+                "lyricsnow77",
+                500_000,
+            ),
+            candidate(
+                "lyrics3",
+                "Disturbed - Inside the Fire | Lyrics",
+                232.0,
+                "riot wav",
+                400_000,
+            ),
+        ];
+
+        let picked = pick_candidate(&hits, "Disturbed", "Inside the Fire", Some(232.0));
+        assert_eq!(picked.map(|c| c.id.as_str()), Some("official"));
+    }
+
+    #[test]
     fn prefers_official_channels_and_skips_live_or_cover_uploads() {
         let hits = vec![
             candidate(

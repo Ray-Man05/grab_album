@@ -109,12 +109,15 @@ Worth reading before fixing individual entries:
   then the release-group image, retries once on a transient failure, and
   rejects responses that are not JPEG/PNG/WebP. `front-500` is no longer used.
 - Reproduced against a real search: the app now picks the official audio
-  (4:39) over the official music video (3:38).
+  (4:39) over the official music video (3:38). The Cover Art Archive check
+  shows the US release and the release group max out at 500 px, while the XE
+  pressing has 1200 px; missing art is fixed either way.
 
 **Verification**
 
 - [ ] Delete the album folder, then re-download (existing files are skipped).
-- [ ] Cover present and embedded at ≥ 1000 px on the long edge.
+- [ ] Cover present and embedded. (500 px is the archive's maximum for this
+      release group; the XE pressing is the only 1200 px scan.)
 - [ ] "Down with the Sickness" is 4:38 (±2 s).
 - [ ] Re-running the album is idempotent (no duplicate downloads).
 
@@ -164,11 +167,14 @@ Worth reading before fixing individual entries:
 
 - *Cover:* same artwork chain as BUG-001 — `front-1200` instead of the 500 px
   thumbnail, full scan and release-group fallbacks, one retry, image validation.
+  The live check returns a 1200×1200 release-group image for this album.
 - *Spoken intro / quality:* the ranked search from BUG-001 rejects the
   re-upload-with-commentary case (title penalties for "preview", "commentary",
   "interview", "review", "live", "cover") and prefers the official artist or
   Topic upload, which also carries the best public audio. A hit whose length is
   more than 45 s from the MusicBrainz track is never downloaded.
+- A live search for "Inside the Fire" ranks the official channel's 3:54 upload
+  first and rejects the 5:00 music video and the lyric re-uploads.
 - The audio codec settings were already optimal (`bestaudio`,
   `--audio-quality 0`, Opus copied untouched); the low quality came from the
   chosen upload, not from the transcode.
@@ -219,6 +225,8 @@ Worth reading before fixing individual entries:
 - `fetch_cover()` now receives the release-group MBID from `AlbumTags` and tries
   `coverartarchive.org/release-group/<rg>/front-1200` and `/front` after the
   release's own two URLs. Transient failures are retried once.
+- The live check for *Glow* returns a 1200×1200 image at `front-1200` and a
+  4000×4000 scan at `/front`.
 - A failure is now reported on the progress event ("No album artwork: …")
   instead of disappearing silently.
 
