@@ -29,6 +29,7 @@ reported verbally and written down the same day.
 | [BUG-002](#bug-002--indestructible--disturbed) | *Indestructible* — Disturbed | Low-resolution cover; tracks start with a spoken disclaimer; whole album sounds low quality | High | Fix in progress | 2026-12-13 | — |
 | [BUG-003](#bug-003--glow--countless-skies) | *Glow* — Countless Skies | No cover art | Medium | Fix in progress | 2026-12-13 | — |
 | [BUG-004](#bug-004--new-dawn--countless-skies) | *New Dawn* — Countless Skies | Lyrics for "Ethereal" are not accurate | Low | Won't fix (LRCLIB data) | 2026-12-13 | — |
+| [BUG-005](#bug-005--all-downloads--slow-link-stall) | All downloads | A matched track hangs for minutes, then fails after the yt-dlp update also times out | High | Fix in progress | 2026-12-13 | — |
 
 ## Cross-cutting themes
 
@@ -299,6 +300,80 @@ Worth reading before fixing individual entries:
       the new ranking, and all candidates carry the same text.
 - [x] No better record exists, so the entry is closed as `Won't fix` with the
       raw LRCLIB evidence recorded above.
+
+---
+
+### BUG-005 — All downloads — slow link stall
+
+| Field | Value |
+|---|---|
+| **ID** | BUG-005 |
+| **Reported** | 2026-12-13 |
+| **Severity** | High |
+| **Status** | Fix in progress |
+| **Area** | Download / network handling |
+| **Album** | *The Sickness* — Disturbed (observed on a re-download) |
+| **Affected tracks** | "Down With the Sickness" (observed); any track on a slow link |
+
+**Symptoms**
+
+- The matched track ("Down with the Sickness", official audio, 4:39) showed no
+  progress for about four and a half minutes.
+- `yt-dlp` then failed with a `googlevideo.com` read timeout after three
+  internal retries.
+- The app's recovery update failed too (`api.github.com` read timeout), and the
+  track was marked failed even though a plain retry might have worked.
+
+**Evidence**
+
+- Log timeline: match at 19:52:39, failure at 19:57:14, update failure at
+  19:57:42, giving up after 3 retries.
+- At 20:15, the same video (`aEx8XyOvmnM`) downloaded in 11.6 s with a 60 s
+  socket timeout and in 10.8 s with the old 20 s/3-retry settings. The link had
+  recovered, so the failure was a **transient CDN stall**, not a permanently
+  broken URL.
+- On the same machine: GitHub API 0.9 s, YouTube 3.9 s, a googlevideo host 3.2 s
+  over IPv4; the machine has no global IPv6 route. The link works but is slow
+  and bursty.
+- Settings in use: `--socket-timeout 20 --retries 3`, no hard deadline on the
+  child process, no progress output during a download.
+
+**Cause**
+
+1. A transient googlevideo stall exceeded the 20 s read timeout and the three
+   retries. On a bursty link that budget is tight, but the stall itself was
+   environmental.
+2. The app only retried a failed track **if the yt-dlp update succeeded**. A
+   timed-out GitHub check therefore turned a transient CDN error into a failed
+   track — the retry that would have succeeded was skipped. This is the code
+   defect behind the report.
+3. `.output()` waited forever; a hung yt-dlp could stall the whole album with no
+   further log lines, which is what "won't budge" looks like.
+
+**Fix** (branch `fix/album-matching-and-redownload`)
+
+- yt-dlp now runs with `--socket-timeout 60`, `--retries 5` and
+  `--fragment-retries 5` for tracks (search: same socket timeout, 5 retries).
+- A shared bounded runner drains stdout/stderr on reader threads, emits a
+  heartbeat every 15 s ("still working (Ns)…"), and kills the process tree after
+  10 minutes for a track, 3 minutes for a search and 3 minutes for a tool
+  update. The Windows PyInstaller child process is killed with `taskkill /T`.
+- After a failed track, the app updates yt-dlp once per album and retries the
+  download **even if the update fails**, logging the update error separately.
+- The update command itself is bounded, and a timeout no longer triggers a
+  24 MB managed-copy download over the same stalled link.
+
+**Verification**
+
+- [x] Unit tests: bounded runner captures output and kills a hung child.
+- [x] The failing video re-downloaded in 11.6 s with the new settings (10.8 s
+      with the old ones) once the link recovered, proving the URL and format
+      flags are fine.
+- [x] `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt
+      --check` and `node --check` are clean.
+- [ ] Re-run the album on a genuinely slow/bursty link: expect either a
+      completed track or a bounded failure with heartbeat lines, and the next
+      track still starting.
 
 ---
 

@@ -25,7 +25,7 @@ logic in the backend.
 |---|---|
 | Repository | Public, MIT, `Ray-Man05/grab_album` |
 | Release | [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0) published 2026-12-07 |
-| CI | Green: fmt, clippy, 76 tests, `node --check` |
+| CI | Green: fmt, clippy, 78 tests, `node --check` |
 | Windows | Works; download, tool setup, signing and portable exe verified |
 | Linux | Bundles build; **not smoke-tested** on a real desktop |
 | macOS | DMG builds; **ffmpeg is not auto-installed**, so a fresh Mac cannot download until it is installed |
@@ -93,6 +93,13 @@ src-tauri/config.toml  tunable defaults
 Progress is emitted on the `download-progress` event; per-track failures are
 collected instead of aborting the whole album. Heavy work runs on a blocking
 thread so the UI stays responsive.
+
+Every `yt-dlp` run — search, track download, update — goes through a bounded
+runner (`tools::run_bounded`). It drains both pipes, emits a heartbeat every
+15 s while the process is alive, and kills the process tree at 3 minutes
+(search/update) or 10 minutes (track). yt-dlp itself uses a 60 s socket timeout
+and five retries, which is what the slow-link report needed; a failed track is
+retried once after an update attempt even when that update fails.
 
 Before the first download, `prepare_tools` installs anything missing. A dropped
 tool download resumes from the bytes already on disk and retries with backoff;
@@ -278,12 +285,17 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 - The portable exe starts cleanly.
 - CI passed on `master`; the release workflow passed on Windows, Linux and
   macOS.
-- `cargo test`: 76 passed, 4 ignored (live/e2e probes).
+- `cargo test`: 78 passed, 4 ignored (live/e2e probes).
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
   `node --check src/frontend/main.js` are clean.
 - Album lookup, language editions, tags, cover art, lyrics, multi-format
   output and skip-on-rerun were verified end to end on Windows before the
   release.
+- **BUG-005 re-test**: the exact video that timed out at 19:57 downloaded in
+  11.6 s at 20:15 with the new settings (10.8 s with the old ones), so the
+  failure was a transient CDN stall. The code defect — skipping the retry when
+  the yt-dlp update failed — is fixed, and every child process is now bounded
+  with heartbeat logging.
 - Automatic managed-tool download and the signed local bundle were verified.
 
 ### Not verified yet
@@ -314,6 +326,10 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 - **Keep/overwrite prompt**: the existing-file count and the replace move are
   unit-tested, but the button flow has not been clicked through in the built
   app yet.
+- **Slow-link recovery (BUG-005)**: the bounded runner, heartbeat and
+  retry-after-failed-update path are unit-tested; the next real re-download on
+  the slow link still has to confirm a track completes or fails within the
+  bounded time.
 
 ## Platform support
 
