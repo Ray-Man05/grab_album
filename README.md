@@ -64,6 +64,10 @@ shown in the footer tooltip. It is not configurable in the app yet.
 directory on first run if they are not already on `PATH`. On macOS, install
 `ffmpeg` once with Homebrew first.
 
+If that first download is interrupted, the app keeps the bytes it already has
+and resumes from there instead of starting over. When setup fails, click the
+tool status at the bottom left to retry it without restarting the app.
+
 ## Configuration
 
 Defaults live in [`src-tauri/config.toml`](src-tauri/config.toml). To override

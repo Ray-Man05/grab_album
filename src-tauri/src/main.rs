@@ -172,9 +172,9 @@ fn check_environment() -> ToolStatus {
     tools::Tools::locate()
 }
 
-/// Install anything missing and keep the managed yt-dlp current. Called once
-/// at startup; it runs on a worker thread because a first run may download
-/// ffmpeg.
+/// Install anything missing and keep the managed yt-dlp current. Called at
+/// startup and again when the user clicks the tool status in the footer to
+/// retry a failed download.
 #[command]
 async fn prepare_tools(app: AppHandle) -> Result<ToolStatus, String> {
     tauri::async_runtime::spawn_blocking(move || tools::prepare(&app))

@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::config::{AudioFormat, Settings};
@@ -351,7 +351,19 @@ fn run_blocking(
     // Album art (also embedded into every track).
     let cover_path = dest_dir.join("cover.jpg");
     let cover = if cover_art {
-        fetch_cover(release_id, &cover_path)
+        match fetch_cover(release_id, tags.release_group_id.as_deref(), &cover_path) {
+            Ok(path) => Some(path),
+            Err(err) => {
+                emit(
+                    app,
+                    "artwork",
+                    0,
+                    tracks.len(),
+                    format!("No album artwork: {err}"),
+                );
+                None
+            }
+        }
     } else {
         None
     };
@@ -484,30 +496,356 @@ fn run_blocking(
     })
 }
 
-fn fetch_cover(release_id: &str, target: &Path) -> Option<PathBuf> {
-    if target.is_file() {
-        return Some(target.to_path_buf());
+/// Cover Art Archive URLs to try, best quality first. `front-1200` is a
+/// 1200 px thumbnail; `front` redirects to the original scan. The release
+/// group is the fallback for a pressing with no image of its own (BUG-003).
+fn cover_urls(release_id: &str, release_group_id: Option<&str>) -> Vec<String> {
+    let mut urls = vec![
+        format!("https://coverartarchive.org/release/{release_id}/front-1200"),
+        format!("https://coverartarchive.org/release/{release_id}/front"),
+    ];
+    if let Some(group) = release_group_id.filter(|id| !id.trim().is_empty()) {
+        urls.push(format!(
+            "https://coverartarchive.org/release-group/{group}/front-1200"
+        ));
+        urls.push(format!(
+            "https://coverartarchive.org/release-group/{group}/front"
+        ));
+    }
+    urls
+}
+
+enum CoverFetch {
+    Found(Vec<u8>),
+    NotFound,
+    Failed(String),
+}
+
+fn is_cover_image(bytes: &[u8]) -> bool {
+    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF];
+    bytes.starts_with(PNG)
+        || bytes.starts_with(JPEG)
+        || (bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+}
+
+fn fetch_cover_url(client: &reqwest::blocking::Client, url: &str) -> CoverFetch {
+    let response = match client.get(url).send() {
+        Ok(response) => response,
+        Err(err) => return CoverFetch::Failed(format!("{url}: {err}")),
+    };
+
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return CoverFetch::NotFound;
+    }
+    if !status.is_success() {
+        return CoverFetch::Failed(format!("{url}: HTTP {status}"));
     }
 
-    let url = format!(
-        "https://coverartarchive.org/release/{}/front-500",
-        release_id
-    );
+    match response.bytes() {
+        Ok(bytes) if bytes.len() >= 1024 && is_cover_image(&bytes) => {
+            CoverFetch::Found(bytes.to_vec())
+        }
+        Ok(bytes) => CoverFetch::Failed(format!(
+            "{url}: response was not a usable image ({} bytes)",
+            bytes.len()
+        )),
+        Err(err) => CoverFetch::Failed(format!("{url}: could not read the image: {err}")),
+    }
+}
+
+/// Fetch the best available cover into `target`. A transient archive.org
+/// failure is retried once before moving to the next (smaller or release-group)
+/// source, so a single hiccup no longer leaves an album without artwork.
+fn fetch_cover(
+    release_id: &str,
+    release_group_id: Option<&str>,
+    target: &Path,
+) -> Result<PathBuf, String> {
+    if target.is_file() {
+        return Ok(target.to_path_buf());
+    }
+
     let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
+        .timeout(std::time::Duration::from_secs(30))
+        .connect_timeout(std::time::Duration::from_secs(10))
         .user_agent("grab-album/0.1.0 ( https://github.com/Ray-Man05/grab_album )")
         .build()
-        .ok()?;
-    let resp = client.get(&url).send().ok()?;
-    if !resp.status().is_success() {
-        return None;
+        .map_err(|e| format!("could not create the artwork client: {e}"))?;
+
+    let mut last_error = String::from("the Cover Art Archive has no image for this album");
+
+    for url in cover_urls(release_id, release_group_id) {
+        for attempt in 0..2 {
+            match fetch_cover_url(&client, &url) {
+                CoverFetch::Found(bytes) => {
+                    std::fs::write(target, &bytes)
+                        .map_err(|e| format!("could not save {}: {e}", target.display()))?;
+                    return Ok(target.to_path_buf());
+                }
+                CoverFetch::NotFound => break,
+                CoverFetch::Failed(message) => {
+                    last_error = message;
+                    if attempt == 0 {
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                    }
+                }
+            }
+        }
     }
-    let bytes = resp.bytes().ok()?;
-    if bytes.len() < 1024 {
-        return None;
+
+    Err(last_error)
+}
+
+/// How many YouTube hits to compare for each track. One result (`ytsearch1`)
+/// is how a radio edit or a re-upload with an intro used to win (BUG-001,
+/// BUG-002); a handful is enough to find the official album upload.
+const SEARCH_RESULTS: usize = 10;
+
+/// Tracks the album length by this many seconds are treated as a different
+/// recording (single edit, preview, extended mix).
+const DURATION_HARD_LIMIT: f64 = 45.0;
+
+/// Title words that usually mean "not the album track", with their penalty.
+const POOR_TITLE_SIGNALS: &[(&str, i32)] = &[
+    ("reaction", 120),
+    ("commentary", 120),
+    ("interview", 100),
+    ("preview", 100),
+    ("sampler", 100),
+    ("teaser", 100),
+    ("karaoke", 100),
+    ("nightcore", 80),
+    ("sped up", 80),
+    ("instrumental", 80),
+    ("review", 80),
+    ("cover", 60),
+    ("lyrics", 50),
+    ("lyric video", 50),
+    ("live", 50),
+    ("remix", 50),
+    ("slowed", 60),
+    ("8d", 60),
+    ("edit", 40),
+];
+
+#[derive(Debug, Deserialize)]
+struct SearchPage {
+    #[serde(default)]
+    entries: Option<Vec<SearchEntry>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchEntry {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    duration: Option<f64>,
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    uploader: Option<String>,
+    #[serde(default)]
+    view_count: Option<u64>,
+}
+
+/// One YouTube search hit. The fields the ranking uses are all available from
+/// `--flat-playlist`, so no per-result extractor run is needed.
+#[derive(Debug, Clone)]
+struct Candidate {
+    id: String,
+    title: String,
+    duration: Option<f64>,
+    channel: String,
+    uploader: String,
+    view_count: u64,
+}
+
+impl Candidate {
+    fn source_url(&self) -> String {
+        format!("https://www.youtube.com/watch?v={}", self.id)
     }
-    std::fs::write(target, &bytes).ok()?;
-    Some(target.to_path_buf())
+}
+
+/// Lowercase and drop punctuation so "Disturbed" and "Disturbed - Topic"
+/// compare sanely.
+fn normalize(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(char::to_lowercase)
+        .filter(|ch| ch.is_alphanumeric())
+        .collect()
+}
+
+/// Whole-word match, so "Alive" is not demoted for containing "live".
+fn contains_word(haystack: &str, word: &str) -> bool {
+    haystack.match_indices(word).any(|(index, _)| {
+        let before = haystack[..index].chars().next_back();
+        let after = haystack[index + word.len()..].chars().next();
+        before.is_none_or(|ch| !ch.is_alphanumeric())
+            && after.is_none_or(|ch| !ch.is_alphanumeric())
+    })
+}
+
+fn format_duration(seconds: f64) -> String {
+    let total = seconds.round().max(0.0) as u64;
+    format!("{}:{:02}", total / 60, total % 60)
+}
+
+/// Ask yt-dlp for a flat list of search hits (metadata only, no download).
+fn search_candidates(
+    yt_dlp: &Path,
+    ffmpeg_dir: &Path,
+    query: &str,
+) -> Result<Vec<Candidate>, String> {
+    let mut cmd = hidden_command(yt_dlp);
+    cmd.arg("--ignore-config")
+        .arg("--flat-playlist")
+        .arg("--no-playlist")
+        .arg("--no-warnings")
+        .arg("--socket-timeout")
+        .arg("20")
+        .arg("--retries")
+        .arg("2")
+        .arg("--ffmpeg-location")
+        .arg(ffmpeg_dir)
+        .arg("-J")
+        .arg(format!("ytsearch{SEARCH_RESULTS}:{query}"));
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("could not run yt-dlp search: {e}"))?;
+    if !output.status.success() {
+        let message = tail(&output.stderr, 200);
+        return Err(if message.is_empty() {
+            "yt-dlp search failed".to_string()
+        } else {
+            message
+        });
+    }
+
+    let page: SearchPage = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("could not read yt-dlp search results: {e}"))?;
+
+    Ok(page
+        .entries
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| {
+            let id = entry.id?;
+            if id.is_empty() {
+                return None;
+            }
+            Some(Candidate {
+                id,
+                title: entry.title.unwrap_or_default(),
+                duration: entry.duration,
+                channel: entry.channel.unwrap_or_default(),
+                uploader: entry.uploader.unwrap_or_default(),
+                view_count: entry.view_count.unwrap_or(0),
+            })
+        })
+        .collect())
+}
+
+/// Rank search hits and return the one most likely to be the album track:
+/// matching duration first, then official artist/Topic uploads, then titles
+/// without "live", "cover", "lyrics", "reaction" and similar.
+fn pick_candidate<'a>(
+    candidates: &'a [Candidate],
+    artist: &str,
+    title: &str,
+    expected_secs: Option<f64>,
+) -> Option<&'a Candidate> {
+    let artist_key = normalize(artist);
+    let title_key = normalize(title);
+    let mut best: Option<(&Candidate, i32, f64, u64)> = None;
+
+    for candidate in candidates {
+        let mut score = 0i32;
+        let mut delta = f64::MAX;
+
+        if let (Some(expected), Some(found)) = (expected_secs, candidate.duration) {
+            delta = (found - expected).abs();
+            score += match delta {
+                d if d <= 2.0 => 60,
+                d if d <= 5.0 => 45,
+                d if d <= 12.0 => 25,
+                d if d <= 30.0 => 10,
+                d if d <= DURATION_HARD_LIMIT => 0,
+                _ => -200,
+            };
+            // A much shorter upload is usually a single edit even when it is
+            // still inside the hard limit.
+            if expected >= 90.0 && found < expected * 0.75 {
+                score -= 80;
+            }
+        }
+
+        let channel_key = normalize(&candidate.channel);
+        let uploader_key = normalize(&candidate.uploader);
+        if !artist_key.is_empty() {
+            if channel_key == artist_key || uploader_key == artist_key {
+                score += 40;
+            } else if channel_key.contains(&artist_key) {
+                // The artist's auto-generated "- Topic" channel.
+                score += if channel_key.ends_with("topic") {
+                    35
+                } else {
+                    15
+                };
+            }
+        }
+
+        let title_lower = candidate.title.to_ascii_lowercase();
+        if !title_key.is_empty() && normalize(&candidate.title).contains(&title_key) {
+            score += 15;
+        }
+        if !artist_key.is_empty() && normalize(&candidate.title).contains(&artist_key) {
+            score += 10;
+        }
+        if title_lower.contains("official audio") || title_lower.contains("album version") {
+            score += 20;
+        } else if title_lower.contains("official music video") {
+            score += 8;
+        } else if title_lower.contains("official") {
+            score += 10;
+        } else if title_lower.contains("audio") {
+            score += 6;
+        }
+        if title_lower.contains("remaster") || title_lower.contains("hd") {
+            score += 3;
+        }
+        for (word, penalty) in POOR_TITLE_SIGNALS {
+            if contains_word(&title_lower, word) {
+                score -= penalty;
+            }
+        }
+
+        let better = match best {
+            None => true,
+            Some((_, best_score, best_delta, best_views)) => {
+                score > best_score
+                    || (score == best_score
+                        && (delta < best_delta
+                            || (delta == best_delta && candidate.view_count > best_views)))
+            }
+        };
+        if better {
+            best = Some((candidate, score, delta, candidate.view_count));
+        }
+    }
+
+    // Everything on the page was a preview, a live version or a different
+    // recording. Better to fail the track with an explanation than to write a
+    // 30-second preview into the album folder.
+    match best {
+        Some((candidate, best_score, _, _)) if best_score >= -100 => Some(candidate),
+        _ => None,
+    }
 }
 
 /// Fetch one track's audio into `scratch`, returning yt-dlp's output so the
@@ -515,7 +853,7 @@ fn fetch_cover(release_id: &str, target: &Path) -> Option<PathBuf> {
 fn run_yt_dlp(
     yt_dlp: &Path,
     ffmpeg_dir: &Path,
-    query: &str,
+    target: &str,
     scratch: &Path,
     audio: AudioFormat,
 ) -> Result<std::process::Output, String> {
@@ -556,7 +894,7 @@ fn run_yt_dlp(
         .arg(ffmpeg_dir)
         .arg("-o")
         .arg(scratch.join("track.%(ext)s"))
-        .arg(format!("ytsearch1:{}", query))
+        .arg(target)
         .output()
         .map_err(|e| format!("could not run yt-dlp: {e}"))
 }
@@ -588,7 +926,73 @@ fn download_one(
         .unwrap_or_else(|| PathBuf::from("."));
 
     let query = format!("{} - {}", track.artist, track.title);
-    let mut output = run_yt_dlp(&tools.yt_dlp, &ffmpeg_dir, &query, &scratch, audio)?;
+    let expected = track.length_ms.map(|ms| f64::from(ms) / 1000.0);
+
+    // Compare several search hits instead of trusting the first one, which is
+    // how a radio edit or a re-upload with commentary used to be downloaded.
+    let target = match search_candidates(&tools.yt_dlp, &ffmpeg_dir, &query) {
+        Ok(candidates) if candidates.is_empty() => {
+            emit(
+                app,
+                "match",
+                0,
+                0,
+                "No search results; trying a plain search.",
+            );
+            format!("ytsearch1:{query}")
+        }
+        Ok(candidates) => {
+            match pick_candidate(&candidates, &track.artist, &track.title, expected) {
+                Some(chosen) => {
+                    let duration = chosen
+                        .duration
+                        .map(|secs| format!(", {}", format_duration(secs)))
+                        .unwrap_or_default();
+                    let channel = if chosen.channel.trim().is_empty() {
+                        chosen.uploader.trim()
+                    } else {
+                        chosen.channel.trim()
+                    };
+                    let channel = if channel.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" — {channel}")
+                    };
+                    emit(
+                        app,
+                        "match",
+                        0,
+                        0,
+                        format!("Using “{}”{channel}{duration}", chosen.title),
+                    );
+                    chosen.source_url()
+                }
+                None => {
+                    let expected = expected
+                        .map(|secs| format!(" ({})", format_duration(secs)))
+                        .unwrap_or_default();
+                    return Err(format!(
+                        "No upload of “{}” matches the album version{expected}; \
+                         every search hit was a preview, live version or re-upload.",
+                        track.title
+                    ));
+                }
+            }
+        }
+        Err(err) => {
+            let reason = err.lines().next().unwrap_or("search failed");
+            emit(
+                app,
+                "match",
+                0,
+                0,
+                format!("Search failed ({reason}); trying a plain search."),
+            );
+            format!("ytsearch1:{query}")
+        }
+    };
+
+    let mut output = run_yt_dlp(&tools.yt_dlp, &ffmpeg_dir, &target, &scratch, audio)?;
     let mut raw = scratch.join(format!("track.{}", audio.extension()));
 
     // YouTube breaks yt-dlp regularly. When a track fails and the app has not
@@ -610,7 +1014,7 @@ fn download_one(
             let _ = std::fs::remove_dir_all(&scratch);
             std::fs::create_dir_all(&scratch)
                 .map_err(|e| format!("could not create temp dir: {e}"))?;
-            output = run_yt_dlp(&tools.yt_dlp, &ffmpeg_dir, &query, &scratch, audio)?;
+            output = run_yt_dlp(&tools.yt_dlp, &ffmpeg_dir, &target, &scratch, audio)?;
             raw = scratch.join(format!("track.{}", audio.extension()));
         }
     }
@@ -1161,5 +1565,117 @@ mod tests {
         assert_eq!(pictures[0].pic_type(), PictureType::CoverFront);
         assert_eq!(pictures[0].mime_type(), Some(&MimeType::Png));
         assert_eq!(pictures[0].data(), std::fs::read(&cover).unwrap());
+    }
+
+    fn candidate(id: &str, title: &str, duration: f64, channel: &str, views: u64) -> Candidate {
+        Candidate {
+            id: id.into(),
+            title: title.into(),
+            duration: Some(duration),
+            channel: channel.into(),
+            uploader: channel.into(),
+            view_count: views,
+        }
+    }
+
+    #[test]
+    fn cover_urls_prefer_high_resolution_release_art_then_release_group() {
+        let urls = cover_urls("release-id", Some("group-id"));
+        assert_eq!(
+            urls,
+            vec![
+                "https://coverartarchive.org/release/release-id/front-1200",
+                "https://coverartarchive.org/release/release-id/front",
+                "https://coverartarchive.org/release-group/group-id/front-1200",
+                "https://coverartarchive.org/release-group/group-id/front",
+            ]
+        );
+        assert_eq!(cover_urls("release-id", None).len(), 2);
+        assert_eq!(cover_urls("release-id", Some("  ")).len(), 2);
+    }
+
+    #[test]
+    fn rejects_radio_edits_in_favour_of_the_album_track() {
+        // The Sickness: the official music video is the 3:37 edit, the
+        // official audio is the 4:39 album version.
+        let hits = vec![
+            candidate(
+                "09LTT0xwdfw",
+                "Disturbed - Down With The Sickness (Official Music Video) [HD UPGRADE]",
+                218.0,
+                "Disturbed",
+                100_000_000,
+            ),
+            candidate(
+                "aEx8XyOvmnM",
+                "Disturbed - Down with the Sickness [Official Audio]",
+                279.0,
+                "Disturbed",
+                5_000_000,
+            ),
+            candidate(
+                "Y03H9uEzybc",
+                "Disturbed - Down with the Sickness (Lyrics)",
+                280.0,
+                "MOSHPIT",
+                1_000_000,
+            ),
+        ];
+
+        let picked = pick_candidate(&hits, "Disturbed", "Down with the Sickness", Some(278.0));
+        assert_eq!(picked.map(|c| c.id.as_str()), Some("aEx8XyOvmnM"));
+    }
+
+    #[test]
+    fn prefers_official_channels_and_skips_live_or_cover_uploads() {
+        let hits = vec![
+            candidate(
+                "live",
+                "Disturbed - Indestructible (Live at Download)",
+                232.0,
+                "Festival Channel",
+                9_000_000,
+            ),
+            candidate(
+                "cover",
+                "Indestructible - Disturbed (acoustic cover)",
+                231.0,
+                "Some Cover Artist",
+                4_000_000,
+            ),
+            candidate(
+                "topic",
+                "Disturbed - Indestructible",
+                231.0,
+                "Disturbed - Topic",
+                800_000,
+            ),
+        ];
+
+        let picked = pick_candidate(&hits, "Disturbed", "Indestructible", Some(232.0));
+        assert_eq!(picked.map(|c| c.id.as_str()), Some("topic"));
+    }
+
+    #[test]
+    fn rejects_short_previews_when_the_album_length_is_known() {
+        let hits = vec![candidate(
+            "preview",
+            "Disturbed - Inside the Fire (Album Preview)",
+            30.0,
+            "Disturbed",
+            50_000,
+        )];
+
+        let picked = pick_candidate(&hits, "Disturbed", "Inside the Fire", Some(232.0));
+        assert!(picked.is_none());
+    }
+
+    #[test]
+    fn whole_word_signals_do_not_demote_song_titles() {
+        // "live" must not match inside "alive" or "delivery".
+        assert!(!contains_word("alive", "live"));
+        assert!(!contains_word("delivery", "live"));
+        assert!(contains_word("song (live)", "live"));
+        assert!(contains_word("live at wembley", "live"));
     }
 }

@@ -8,7 +8,7 @@
 //!
 //! Everything here is blocking and meant to run on a worker thread.
 
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -28,6 +28,16 @@ const USER_AGENT: &str = concat!(
 );
 const YT_DLP_LATEST: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 const FFMPEG_LATEST: &str = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest";
+
+/// How many times a dropped tool download is retried before giving up. Each
+/// attempt resumes from the bytes already on disk, so a slow link can finish
+/// across several attempts.
+const DOWNLOAD_ATTEMPTS: u32 = 6;
+
+/// Per-read timeout for tool downloads. The blocking client applies this to
+/// every read, not to the whole transfer, so a slow but healthy link is fine;
+/// a stalled connection is detected in two minutes and resumed.
+const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Serialise each tool separately so a long ffmpeg download never blocks a
 /// yt-dlp update (or a track retry) and vice versa.
@@ -297,8 +307,10 @@ fn mark_checked() {
 }
 
 /// Run automatic setup at startup: install anything missing and refresh the
-/// app-managed `yt-dlp` when it is due. Failures are reported through
-/// `tools-progress` and never block the app from starting.
+/// app-managed `yt-dlp` when it is due. Also called again from the footer retry
+/// control; it installs whatever is still missing and leaves working tools
+/// alone. Failures are reported through `tools-progress` and never block the
+/// app from starting.
 pub fn prepare(app: &AppHandle) -> ToolStatus {
     let settings = Settings::load_or_default().tools;
 
@@ -519,8 +531,14 @@ fn download_yt_dlp_inner(app: &AppHandle) -> Result<PathBuf, String> {
 
     let temp = tools_dir().join(format!(".{asset}.download"));
     emit(app, "yt-dlp", "Downloading yt-dlp…", Some(0.0));
-    download_file(app, &url, &temp, "yt-dlp")?;
-    verify_checksum(app, &format!("{YT_DLP_LATEST}/SHA2-256SUMS"), asset, &temp)?;
+    download_verified(
+        app,
+        &url,
+        &format!("{YT_DLP_LATEST}/SHA2-256SUMS"),
+        asset,
+        &temp,
+        "yt-dlp",
+    )?;
     install_file(&temp, &target)?;
     Ok(target)
 }
@@ -569,12 +587,13 @@ fn download_ffmpeg_inner(app: &AppHandle) -> Result<PathBuf, String> {
         "ffmpeg is missing; downloading a verified build (this can take a few minutes)…",
         Some(0.0),
     );
-    download_file(app, &url, &archive, "ffmpeg")?;
-    verify_checksum(
+    download_verified(
         app,
+        &url,
         &format!("{FFMPEG_LATEST}/checksums.sha256"),
         asset,
         &archive,
+        "ffmpeg",
     )?;
 
     emit(app, "ffmpeg", "Extracting ffmpeg…", None);
@@ -631,66 +650,242 @@ fn download_ffmpeg_inner(app: &AppHandle) -> Result<PathBuf, String> {
 fn http_client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .user_agent(USER_AGENT)
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(1_800))
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(DOWNLOAD_READ_TIMEOUT)
         .build()
         .map_err(|e| format!("could not create HTTP client: {e}"))
 }
 
-fn download_file(app: &AppHandle, url: &str, dest: &Path, label: &str) -> Result<(), String> {
-    let client = http_client()?;
-    let mut response = client
-        .get(url)
-        .send()
-        .map_err(|e| format!("{label} download failed: {e}"))?;
+/// A failed download attempt. `retryable` separates a dropped connection or a
+/// short body (worth resuming) from a 404 or a bad URL (not worth retrying).
+#[derive(Debug)]
+struct DownloadFailure {
+    message: String,
+    retryable: bool,
+}
 
-    if !response.status().is_success() {
-        return Err(format!(
-            "{label} download failed: HTTP {} from {url}",
-            response.status()
-        ));
+impl DownloadFailure {
+    fn retryable(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            retryable: true,
+        }
     }
 
-    let total = response.content_length();
-    let mut file =
-        File::create(dest).map_err(|e| format!("could not create {}: {e}", dest.display()))?;
+    fn fatal(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            retryable: false,
+        }
+    }
+}
+
+fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+fn emit_download_progress(app: &AppHandle, label: &str, written: u64, total: Option<u64>) {
+    let percent = total
+        .filter(|total| *total > 0)
+        .map(|total| (written as f64 * 100.0 / total as f64).min(100.0));
+    let message = match percent {
+        Some(percent) => format!("Downloading {label}… {percent:.0}%"),
+        None => format!("Downloading {label}… {}", human_bytes(written)),
+    };
+    emit(app, label, message, percent);
+}
+
+/// Download `url` to `dest`, retrying dropped connections and resuming from
+/// the partial file. A partial file left by an earlier run is reused too, so
+/// closing the app during a slow download loses no progress.
+fn download_file(app: &AppHandle, url: &str, dest: &Path, label: &str) -> Result<(), String> {
+    let client = http_client()?;
+    let mut attempt: u32 = 0;
+
+    loop {
+        attempt += 1;
+        let result = download_once(&client, url, dest, &mut |written, total| {
+            emit_download_progress(app, label, written, total);
+        });
+
+        match result {
+            Ok(()) => return Ok(()),
+            Err(failure) if failure.retryable && attempt < DOWNLOAD_ATTEMPTS => {
+                let wait = Duration::from_secs(1u64 << (attempt - 1).min(3));
+                let saved = std::fs::metadata(dest).map(|meta| meta.len()).unwrap_or(0);
+                emit(
+                    app,
+                    label,
+                    format!(
+                        "{label} download interrupted at {}; resuming in {}s (attempt {}/{})…",
+                        human_bytes(saved),
+                        wait.as_secs(),
+                        attempt + 1,
+                        DOWNLOAD_ATTEMPTS
+                    ),
+                    None,
+                );
+                std::thread::sleep(wait);
+            }
+            Err(failure) => {
+                return Err(format!(
+                    "{}. Click the tool status at the bottom left to retry.",
+                    failure.message.trim_end_matches('.')
+                ));
+            }
+        }
+    }
+}
+
+/// One download attempt. Sends a `Range` header when `dest` already has bytes
+/// and appends to it on `206`; restarts from zero if the server ignores the
+/// range. Returns a retryable failure for a dropped or truncated body.
+fn download_once(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    dest: &Path,
+    on_progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), DownloadFailure> {
+    let existing = std::fs::metadata(dest).map(|meta| meta.len()).unwrap_or(0);
+
+    let mut request = client.get(url);
+    if existing > 0 {
+        request = request.header("Range", format!("bytes={existing}-"));
+    }
+    let mut response = request
+        .send()
+        .map_err(|e| DownloadFailure::retryable(format!("download failed: {e}")))?;
+
+    let status = response.status();
+    let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT;
+
+    if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        // The partial file already covers the resource. The caller verifies the
+        // checksum, and a mismatch restarts the download from zero.
+        return Ok(());
+    }
+    if !status.is_success() {
+        let retryable = status.is_server_error()
+            || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+            || status == reqwest::StatusCode::REQUEST_TIMEOUT;
+        let message = format!("download failed: HTTP {status} from {url}");
+        return Err(if retryable {
+            DownloadFailure::retryable(message)
+        } else {
+            DownloadFailure::fatal(message)
+        });
+    }
+
+    let offset = if resumed { existing } else { 0 };
+    let total = response
+        .content_length()
+        .filter(|remaining| *remaining > 0)
+        .map(|remaining| remaining + offset);
+
+    let mut file = if resumed {
+        OpenOptions::new().append(true).open(dest)
+    } else {
+        File::create(dest)
+    }
+    .map_err(|e| DownloadFailure::retryable(format!("could not create {}: {e}", dest.display())))?;
 
     let mut buffer = [0u8; 64 * 1024];
-    let mut written: u64 = 0;
-    let mut last_percent: i32 = -1;
+    let mut written = offset;
+    let mut last_percent: i32 = total
+        .map(|total| ((written * 100) / total) as i32)
+        .unwrap_or(-1);
+    let mut last_report = written;
+
+    if offset > 0 {
+        on_progress(written, total);
+    }
 
     loop {
         let read = response
             .read(&mut buffer)
-            .map_err(|e| format!("{label} download interrupted: {e}"))?;
+            .map_err(|e| DownloadFailure::retryable(format!("download interrupted: {e}")))?;
         if read == 0 {
             break;
         }
-        file.write_all(&buffer[..read])
-            .map_err(|e| format!("could not write {}: {e}", dest.display()))?;
+        file.write_all(&buffer[..read]).map_err(|e| {
+            DownloadFailure::retryable(format!("could not write {}: {e}", dest.display()))
+        })?;
         written += read as u64;
 
-        if let Some(total) = total.filter(|total| *total > 0) {
-            let percent = ((written * 100) / total) as i32;
-            if percent != last_percent && (percent % 2 == 0 || percent == 100) {
-                last_percent = percent;
-                emit(
-                    app,
-                    label,
-                    format!("Downloading {label}… {percent}%"),
-                    Some(f64::from(percent)),
-                );
+        match total {
+            Some(total) if total > 0 => {
+                let percent = ((written * 100) / total).min(100) as i32;
+                if percent != last_percent && (percent % 2 == 0 || percent == 100) {
+                    last_percent = percent;
+                    on_progress(written, Some(total));
+                }
+            }
+            _ => {
+                // Unknown length: report every 4 MiB so a slow link still shows
+                // that something is happening without spamming the UI.
+                if written - last_report >= 4 * 1024 * 1024 {
+                    last_report = written;
+                    on_progress(written, None);
+                }
             }
         }
     }
 
-    file.flush()
-        .map_err(|e| format!("could not finish {}: {e}", dest.display()))?;
+    file.flush().map_err(|e| {
+        DownloadFailure::retryable(format!("could not finish {}: {e}", dest.display()))
+    })?;
 
     if written == 0 {
-        return Err(format!("{label} download was empty"));
+        return Err(DownloadFailure::retryable("download was empty"));
+    }
+    if let Some(total) = total {
+        if written < total {
+            return Err(DownloadFailure::retryable(format!(
+                "download stopped at {} of {}",
+                human_bytes(written),
+                human_bytes(total)
+            )));
+        }
     }
     Ok(())
+}
+
+/// Download and verify an asset. A checksum mismatch usually means a stale or
+/// corrupt partial file from an earlier run, so the second attempt starts from
+/// zero instead of resuming.
+fn download_verified(
+    app: &AppHandle,
+    url: &str,
+    sums_url: &str,
+    asset: &str,
+    dest: &Path,
+    label: &str,
+) -> Result<(), String> {
+    download_file(app, url, dest, label)?;
+    match verify_checksum(app, sums_url, asset, dest) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            emit(
+                app,
+                label,
+                format!("{label} failed verification ({err}); downloading again from scratch…"),
+                None,
+            );
+            let _ = std::fs::remove_file(dest);
+            download_file(app, url, dest, label)?;
+            verify_checksum(app, sums_url, asset, dest)
+        }
+    }
 }
 
 fn fetch_text(url: &str) -> Result<String, String> {
@@ -988,5 +1183,129 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn test_asset_path(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("grab_album_tools_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    fn requested_range(stream: &mut std::net::TcpStream) -> Option<usize> {
+        use std::io::{BufRead, BufReader};
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).ok()?;
+        let mut range = None;
+        loop {
+            let mut header = String::new();
+            if reader.read_line(&mut header).ok()? == 0 {
+                break;
+            }
+            if header == "\r\n" {
+                break;
+            }
+            let lower = header.to_ascii_lowercase();
+            if let Some(value) = lower.strip_prefix("range: bytes=") {
+                range = value.trim().trim_end_matches('-').parse::<usize>().ok();
+            }
+        }
+        range
+    }
+
+    #[test]
+    fn resumes_a_dropped_download_from_the_partial_file() {
+        use std::io::Write as _;
+        use std::net::TcpListener;
+
+        let body: Vec<u8> = (0..1_000u32).map(|index| (index % 251) as u8).collect();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/asset", listener.local_addr().unwrap());
+        let dest = test_asset_path("resume.bin");
+        let _ = std::fs::remove_file(&dest);
+
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+
+        // Attempt 1: advertise the whole length, deliver 400 bytes, drop. The
+        // fake server must run on its own thread: the client request comes
+        // from this one.
+        let first_listener = listener.try_clone().unwrap();
+        let expected = body.clone();
+        let first = std::thread::spawn(move || {
+            let (mut stream, _) = first_listener.accept().unwrap();
+            assert_eq!(requested_range(&mut stream), None);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                expected.len()
+            )
+            .unwrap();
+            stream.write_all(&expected[..400]).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let failure = download_once(&client, &url, &dest, &mut |_, _| {}).unwrap_err();
+        first.join().unwrap();
+        assert!(failure.retryable, "{}", failure.message);
+        assert_eq!(std::fs::metadata(&dest).unwrap().len(), 400);
+
+        // Attempt 2: honour the range and finish the body.
+        let expected = body.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(requested_range(&mut stream), Some(400));
+            write!(
+                stream,
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes 400-999/1000\r\n\r\n",
+                expected.len() - 400
+            )
+            .unwrap();
+            stream.write_all(&expected[400..]).unwrap();
+        });
+
+        download_once(&client, &url, &dest, &mut |_, _| {}).unwrap();
+        server.join().unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), body);
+        let _ = std::fs::remove_file(&dest);
+    }
+
+    #[test]
+    fn restarts_when_the_server_ignores_the_range_header() {
+        use std::io::Write as _;
+        use std::net::TcpListener;
+
+        let body: Vec<u8> = (0..800u32).map(|index| (index % 239) as u8).collect();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/asset", listener.local_addr().unwrap());
+        let dest = test_asset_path("ignored-range.bin");
+        std::fs::write(&dest, vec![0xAA; 300]).unwrap();
+
+        let expected = body.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            // The range is sent, but this server ignores it and replies 200.
+            assert_eq!(requested_range(&mut stream), Some(300));
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                expected.len()
+            )
+            .unwrap();
+            stream.write_all(&expected).unwrap();
+        });
+
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        download_once(&client, &url, &dest, &mut |_, _| {}).unwrap();
+        server.join().unwrap();
+
+        // The stale prefix was replaced, not appended to.
+        assert_eq!(std::fs::read(&dest).unwrap(), body);
+        let _ = std::fs::remove_file(&dest);
     }
 }

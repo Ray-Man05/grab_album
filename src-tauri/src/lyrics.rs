@@ -39,6 +39,8 @@ struct Record {
     instrumental: bool,
     #[serde(default)]
     duration: Option<f64>,
+    #[serde(default, rename = "albumName")]
+    album: Option<String>,
 }
 
 impl Record {
@@ -91,7 +93,7 @@ pub fn fetch(
         return Some(lyrics);
     }
 
-    search(client, artist, title, duration_secs)
+    search(client, artist, title, album, duration_secs)
 }
 
 fn exact(
@@ -123,10 +125,59 @@ fn exact(
     record.into_lyrics()
 }
 
+fn normalize(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(char::to_lowercase)
+        .filter(|ch| ch.is_alphanumeric())
+        .collect()
+}
+
+/// How good a search hit is for the album track. The previous code took the
+/// first duration-matching record, which could be a live or compilation
+/// version with the album one further down the list (BUG-004).
+fn score(record: &Record, album_key: Option<&str>, duration_secs: Option<u64>) -> i32 {
+    let mut score = 0;
+
+    if let (Some(album), Some(found_album)) = (album_key, record.album.as_deref()) {
+        let found_key = normalize(found_album);
+        if !found_key.is_empty() {
+            if found_key == album {
+                score += 40;
+            } else if found_key.contains(album) || album.contains(&found_key) {
+                score += 10;
+            } else {
+                score -= 10;
+            }
+        }
+    }
+
+    if let (Some(expected), Some(found)) = (duration_secs, record.duration) {
+        let delta = (found.round() as i64 - expected as i64).unsigned_abs();
+        score += match delta {
+            0 => 30,
+            1 => 25,
+            2 => 20,
+            delta if delta <= DURATION_TOLERANCE => 10,
+            _ => 0,
+        };
+    }
+
+    // Prefer a complete record when two otherwise equal hits exist.
+    if record.synced.is_some() {
+        score += 3;
+    }
+    if record.plain.is_some() {
+        score += 1;
+    }
+    score
+}
+
 fn search(
     client: &reqwest::blocking::Client,
     artist: &str,
     title: &str,
+    album: Option<&str>,
     duration_secs: Option<u64>,
 ) -> Option<Lyrics> {
     let records = client
@@ -139,17 +190,32 @@ fn search(
         .json::<Vec<Record>>()
         .ok()?;
 
-    records
-        .into_iter()
+    let album_key = album
+        .map(normalize)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default();
+
+    let best = records
+        .iter()
         .filter(|record| match (duration_secs, record.duration) {
             (Some(expected), Some(found)) => {
                 (found.round() as i64 - expected as i64).unsigned_abs() <= DURATION_TOLERANCE
             }
             // Without a duration on either side there is nothing to compare;
-            // keep the candidate and let the lyrics check decide.
+            // keep the candidate and let the ranking decide.
             _ => true,
         })
-        .find_map(Record::into_lyrics)
+        .filter(|record| !record.instrumental)
+        .filter(|record| record.plain.is_some() || record.synced.is_some())
+        .max_by_key(|record| {
+            score(
+                record,
+                Some(album_key.as_str()).filter(|key| !key.is_empty()),
+                duration_secs,
+            )
+        })?;
+
+    best.clone().into_lyrics()
 }
 
 #[cfg(test)]
@@ -196,5 +262,51 @@ mod tests {
             synced: None,
         }
         .is_empty());
+    }
+
+    #[test]
+    fn album_match_outranks_a_live_record_of_the_same_length() {
+        let live = Record {
+            plain: Some("live words".into()),
+            duration: Some(241.0),
+            album: Some("Live at Wembley".into()),
+            ..Default::default()
+        };
+        let album = Record {
+            plain: Some("album words".into()),
+            duration: Some(243.0),
+            album: Some("New Dawn".into()),
+            ..Default::default()
+        };
+
+        let album_key = normalize("New Dawn");
+        assert!(
+            score(&album, Some(&album_key), Some(243)) > score(&live, Some(&album_key), Some(243))
+        );
+    }
+
+    #[test]
+    fn exact_duration_beats_a_near_miss() {
+        let exact = Record {
+            plain: Some("exact".into()),
+            duration: Some(200.0),
+            ..Default::default()
+        };
+        let near = Record {
+            plain: Some("near".into()),
+            duration: Some(204.0),
+            ..Default::default()
+        };
+
+        assert!(score(&exact, None, Some(200)) > score(&near, None, Some(200)));
+    }
+
+    #[test]
+    fn album_name_is_normalized_for_comparison() {
+        assert_eq!(
+            normalize("The Sickness (Deluxe Edition)"),
+            "thesicknessdeluxeedition"
+        );
+        assert_eq!(normalize("New Dawn"), "newdawn");
     }
 }

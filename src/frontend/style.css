@@ -1131,6 +1131,57 @@ input.error-input {
   background: var(--warning);
 }
 
+/* A missing/failed tool: the footer becomes a retry control. The pulse is
+   deliberately faint — enough to read as "clickable", not as an alarm. */
+.env.retry {
+  cursor: pointer;
+  color: var(--text);
+  border-radius: 2px;
+  animation: env-pulse 3.2s ease-in-out infinite;
+}
+
+.env.retry .dot {
+  animation: dot-pulse 2.4s ease-in-out infinite;
+}
+
+.env.retry:hover,
+.env.retry:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.env.retry:focus-visible {
+  outline: 1px solid var(--line-strong);
+  outline-offset: 3px;
+}
+
+@keyframes env-pulse {
+  0%,
+  72%,
+  100% {
+    opacity: 1;
+  }
+
+  82% {
+    opacity: 0.82;
+  }
+
+  92% {
+    opacity: 0.94;
+  }
+}
+
+@keyframes dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /*  Scrollbars                                                         */
 /* ------------------------------------------------------------------ */
@@ -1189,6 +1240,11 @@ input.error-input {
   }
 
   .status {
+    animation: none;
+  }
+
+  .env.retry,
+  .env.retry .dot {
     animation: none;
   }
 }

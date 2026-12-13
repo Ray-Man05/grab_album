@@ -33,6 +33,7 @@
   const openFolderBtn = document.getElementById("open-folder");
   const envDot = document.getElementById("env-dot");
   const envText = document.getElementById("env-text");
+  const envEl = document.getElementById("env");
   const titlebarUpdate = document.getElementById("titlebar-update");
   const titlebarUpdateText = document.getElementById("titlebar-update-text");
   const updateYtdlpBtn = document.getElementById("update-ytdlp");
@@ -1062,6 +1063,9 @@
   // Tools and app updates
   // -------------------------------------------------------------------------
   let toolsReady = false;
+  let toolsMissing = [];
+  let toolsFailed = false;
+  let toolsPreparing = false;
   let pendingUpdate = null;
 
   function setUpdateNote(text, tone = "") {
@@ -1257,12 +1261,20 @@
     event.preventDefault();
     if (busy) return;
     if (!toolsReady) {
+      const names = toolsMissing.join(" and ") || "the required tools";
       showStatus(true);
-      setStatus("Preparing yt-dlp and ffmpeg — try again in a moment.", {
-        progress: 0,
-        error: true,
-      });
-      log("Tools are still being prepared.");
+      setStatus(
+        toolsPreparing
+          ? `Setting up ${names} — this can take a few minutes.`
+          : `${names} missing. Click the tool status at the bottom left to retry.`,
+        { progress: 0, error: !toolsPreparing }
+      );
+      log(
+        toolsPreparing
+          ? `Still setting up ${names}.`
+          : `Click the tool status at the bottom left to retry ${names}.`
+      );
+      if (!toolsPreparing) setEnvRetry(true);
       return;
     }
     clearErrors();
@@ -1381,11 +1393,51 @@
   // -------------------------------------------------------------------------
   // Boot: verify the bridge + external tools
   // -------------------------------------------------------------------------
+  function setEnvRetry(enabled) {
+    envEl.classList.toggle("retry", enabled);
+    if (enabled) {
+      envEl.setAttribute("role", "button");
+      envEl.setAttribute("tabindex", "0");
+      envEl.setAttribute(
+        "aria-label",
+        `Retry ${toolsMissing.length ? toolsMissing.join(" and ") : "tool"} download`
+      );
+      envEl.title = "Click to retry the tool download";
+    } else {
+      envEl.removeAttribute("role");
+      envEl.removeAttribute("tabindex");
+      envEl.removeAttribute("aria-label");
+      envEl.title = "";
+    }
+  }
+
+  function renderEnv() {
+    if (toolsReady) {
+      envDot.className = "dot ok";
+      envText.textContent = "Tools ready";
+      setEnvRetry(false);
+      return;
+    }
+
+    envDot.className = "dot warn";
+    const names = toolsMissing.join(" & ") || "Tools";
+    if (toolsPreparing) {
+      envText.textContent = `Preparing ${names}…`;
+      setEnvRetry(false);
+    } else {
+      envText.textContent = toolsFailed
+        ? `${names} download failed — click to retry`
+        : `${names} missing — click to retry`;
+      setEnvRetry(true);
+    }
+  }
+
   function applyEnvStatus(status) {
     const missing = [];
     if (!status.yt_dlp) missing.push("yt-dlp");
     if (!status.ffmpeg) missing.push("ffmpeg");
     toolsReady = missing.length === 0;
+    toolsMissing = missing;
 
     const ytDlp = status.yt_dlp
       ? `${status.yt_dlp}${status.yt_dlp_managed ? " (managed)" : ""}`
@@ -1396,12 +1448,9 @@
     envText.title = `yt-dlp: ${ytDlp}\nffmpeg: ${ffmpeg}\nMusic: ${status.music_dir}`;
 
     if (toolsReady) {
-      envDot.className = "dot ok";
-      envText.textContent = "Tools ready";
-    } else {
-      envDot.className = "dot warn";
-      envText.textContent = `Missing ${missing.join(" & ")}`;
+      toolsFailed = false;
     }
+    renderEnv();
     return missing;
   }
 
@@ -1415,25 +1464,48 @@
     } catch (err) {
       envDot.className = "dot warn";
       envText.textContent = "Backend unavailable";
+      setEnvRetry(false);
       log(`Backend check failed: ${err}`);
     }
   }
 
   async function prepareTools() {
-    envDot.className = "dot";
-    envText.textContent = "Preparing tools…";
+    if (toolsPreparing) return;
+    toolsPreparing = true;
+    toolsFailed = false;
+    renderEnv();
+    log(toolsReady ? "Preparing tools." : "Retrying tool download.");
     try {
       const status = await invoke("prepare_tools");
       const missing = applyEnvStatus(status);
       if (missing.length) {
-        log(`Warning: ${missing.join(" and ")} still missing.`);
+        toolsFailed = true;
+        log(
+          `Warning: ${missing.join(" and ")} still missing. Click the tool status to retry.`
+        );
       }
     } catch (err) {
+      toolsFailed = true;
       envDot.className = "dot warn";
-      envText.textContent = "Tool setup failed";
+      envText.textContent = "Tool setup failed — click to retry";
       log(`Tool setup failed: ${err}`);
+    } finally {
+      toolsPreparing = false;
+      renderEnv();
     }
   }
+
+  function activateEnv(event) {
+    if (event.type === "keydown") {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+    }
+    if (!envEl.classList.contains("retry") || toolsPreparing) return;
+    void prepareTools();
+  }
+
+  envEl.addEventListener("click", activateEnv);
+  envEl.addEventListener("keydown", activateEnv);
 
   async function boot() {
     try {
@@ -1444,14 +1516,27 @@
           const payload = event.payload || {};
           if (!payload.message) return;
           log(payload.message);
-          if (payload.stage !== "done") {
-            envDot.className = "dot";
-            envText.textContent = payload.message;
-            envText.title =
-              payload.percent === null || payload.percent === undefined
-                ? payload.message
-                : `${payload.message} (${Math.round(payload.percent)}%)`;
+
+          if (payload.stage === "done") return;
+
+          if (payload.stage === "yt-dlp-error" || payload.stage === "ffmpeg-error") {
+            toolsFailed = true;
+            envDot.className = "dot warn";
+            envText.textContent =
+              payload.stage === "ffmpeg-error"
+                ? "ffmpeg download failed — click to retry"
+                : "yt-dlp download failed — click to retry";
+            envText.title = payload.message;
+            setEnvRetry(!toolsPreparing);
+            return;
           }
+
+          envDot.className = "dot";
+          envText.textContent = payload.message;
+          envText.title =
+            payload.percent === null || payload.percent === undefined
+              ? payload.message
+              : `${payload.message} (${Math.round(payload.percent)}%)`;
         });
       } else {
         log("Progress events unavailable; only the final result will be shown.");

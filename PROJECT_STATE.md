@@ -8,7 +8,8 @@ A small desktop app that turns an album name (plus optional artist) into a
 tagged, organized music folder:
 
 1. Look the album up on MusicBrainz and take its official tracklist.
-2. Download each track from YouTube with `yt-dlp` (`ytsearch1:`).
+2. Download each track from YouTube with `yt-dlp`, choosing the search hit
+   whose duration and channel best match the MusicBrainz track.
 3. Write the audio in the configured format (Opus by default, copied from
    YouTube's native stream) with MusicBrainz metadata, cover art, and LRCLIB
    lyrics.
@@ -84,7 +85,9 @@ Progress is emitted on the `download-progress` event; per-track failures are
 collected instead of aborting the whole album. Heavy work runs on a blocking
 thread so the UI stays responsive.
 
-Before the first download, `prepare_tools` installs anything missing. A failed
+Before the first download, `prepare_tools` installs anything missing. A dropped
+tool download resumes from the bytes already on disk and retries with backoff;
+the footer status becomes a clickable retry control when setup fails. A failed
 `yt-dlp` track run triggers one update-and-retry for the album. Tool work
 reports on the `tools-progress` event.
 
@@ -287,11 +290,18 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 - **Portable exe update behavior**: the updater is wired, but a portable copy
   may be migrated to an installed copy when it updates. This has not been
   tested.
-- **Wrong-track handling**: `ytsearch1:` takes the first YouTube result and
-  the app does not compare its duration with the MusicBrainz track length, so
-  a live version, cover, or lyric video can be picked.
+- **Wrong-track handling**: the app now compares ten flat search hits with the
+  MusicBrainz track length and prefers official/Topic uploads, so a radio edit,
+  live version, cover or lyric video should no longer win. This still needs
+  real-album verification (BUG-001/002 in `ISSUES.md`).
+- **Cover art quality**: release, full-scan and release-group sources are tried
+  in that order, but only a real re-download confirms the 1200 px copy
+  (BUG-001/002/003 in `ISSUES.md`).
 - **MusicBrainz live probes** could not finish on 2026-12-11 because the
   service returned `503`; two of the three probes passed before the failure.
+- **Tool download recovery on a real slow link**: resume/retry and the footer
+  retry control are unit-tested, but not yet exercised on a genuinely
+  interrupted connection.
 
 ## Platform support
 
@@ -353,11 +363,11 @@ Ordered by what most affects whether the shipped app works for someone else.
    (atomic write, clamped values, no restart). This removes the main reason to
    hand-edit TOML.
    _Effort: 4–6 h._
-6. **Track-match safeguards.** Compare the downloaded duration from `ffprobe`
-   with the MusicBrainz track length; reject a mismatch over ~10 s and try the
-   next result. Prefer official artist/Topic channels, and add a "wrong track?"
+6. **Track-match safeguards.** Search now ranks ten hits by MusicBrainz length
+   and official channels; what remains is a post-download `ffprobe` check
+   (catches an upload whose advertised duration lies) and a "wrong track?"
    override that lets the user paste a YouTube URL for one track.
-   _Effort: 4–8 h._
+   _Effort: 3–6 h._
 7. **Cancel/pause an album download.** Add a cancellation token, kill the
    running `yt-dlp` child, and leave the `.part` staging file cleanup in place.
    _Effort: 3–5 h._
@@ -373,7 +383,7 @@ Ordered by what most affects whether the shipped app works for someone else.
 10. **Download queue and history** for several albums.
 11. **Per-track retry/resume** and a manual match override for failures.
 12. **Cover Art Archive fallback** to release-group art when a release has no
-    cover.
+    cover. _Done on `fix/reported-issues`._
 13. **Optional `.lrc` sidecars** for players that do not read tag lyrics.
 14. **Cache resolved YouTube video IDs** to speed up re-runs and reduce `403`s.
 15. **Release automation**: a version-sync test (Cargo vs `tauri.conf.json`),
@@ -389,8 +399,6 @@ Ordered by what most affects whether the shipped app works for someone else.
   implemented for macOS.
 - **The self-update flow has never been run** against an installed copy.
 - **No cancel/pause** for an in-flight album; a download runs to completion.
-- **No duration verification**, so `ytsearch1:` can pick a live version, cover,
-  or lyric video.
 - **Installers are not OS-code-signed**, so SmartScreen/Gatekeeper warnings are
   expected.
 - **Portable exe update behavior is untested**; it may install the app when it

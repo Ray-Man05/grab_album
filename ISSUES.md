@@ -1,0 +1,328 @@
+# Grab Album — Issue Register
+
+Living record of bugs and quality problems found while using the app. Each
+entry is kept after it is fixed: it says what was wrong, what fixed it, and
+when. New entries go at the bottom of the table and get the next `BUG-###` id.
+
+- **Reported** — when the problem was first observed.
+- **Fixed** — when the fix landed on `master` (blank while open).
+- **Verified** — when the fix was confirmed against the affected album.
+
+Statuses: `Open` → `Investigating` → `Fix in progress` → `Fixed` (awaiting
+verification) → `Verified` · or `Won't fix` / `Can't reproduce`.
+
+Timestamps are local dates (`YYYY-MM-DD`); add a time (`YYYY-MM-DD HH:MM`) when
+it matters. Dates before 2026-12-13 are not recorded — the issues below were
+reported verbally and written down the same day.
+
+> **Active branch:** `fix/reported-issues`. It carries the fixes for BUG-001 to
+> BUG-004 plus the tool-download retry/resume fix. The **Fixed** column stays
+> blank until the branch lands on `master`; the sections below record what the
+> branch changed and how to verify it.
+
+## Summary
+
+| ID | Album / area | Symptom | Severity | Status | Reported | Fixed |
+|---|---|---|---|---|---|---|
+| [BUG-001](#bug-001--the-sickness--disturbed) | *The Sickness* — Disturbed | Missing cover art; "Down with the Sickness" is the 3:37 edit instead of the 4:38 album version | High | Fix in progress | 2026-12-13 | — |
+| [BUG-002](#bug-002--indestructible--disturbed) | *Indestructible* — Disturbed | Low-resolution cover; tracks start with a spoken disclaimer; whole album sounds low quality | High | Fix in progress | 2026-12-13 | — |
+| [BUG-003](#bug-003--glow--countless-skies) | *Glow* — Countless Skies | No cover art | Medium | Fix in progress | 2026-12-13 | — |
+| [BUG-004](#bug-004--new-dawn--countless-skies) | *New Dawn* — Countless Skies | Lyrics for "Ethereal" are not accurate | Low | Won't fix (LRCLIB data) | 2026-12-13 | — |
+
+## Cross-cutting themes
+
+Worth reading before fixing individual entries:
+
+1. **Source selection was the common cause of BUG-001 and BUG-002.** Track audio
+   used to come from `ytsearch1:{artist} - {title}` (`download.rs`), which takes
+   the first YouTube result. The branch now compares ten flat search hits,
+   scores duration against the MusicBrainz track length, prefers official
+   artist/Topic channels and rejects previews, live versions and re-uploads.
+   This closes both bugs in one place.
+2. **Cover art used to be a single unretried request to one URL.**
+   `fetch_cover()` (`download.rs`) asked
+   `coverartarchive.org/release/{id}/front-500` and gave up on any non-2xx. It
+   now asks for `front-1200` first, falls back to the full scan and then to the
+   release group, retries transient archive.org errors, and validates that the
+   response really is an image.
+3. **Lyrics quality is bounded by LRCLIB data.** The client still filters by
+   duration (±5 s) and cannot correct a bad transcription. It now ranks every
+   qualifying search record by album match and exact duration instead of taking
+   the first one. BUG-004 is closed as `Won't fix`: all three LRCLIB records for
+   "Ethereal" carry byte-identical lyrics, so there is no better version to
+   select.
+
+## Details
+
+---
+
+### BUG-001 — *The Sickness* — Disturbed
+
+| Field | Value |
+|---|---|
+| **ID** | BUG-001 |
+| **Reported** | 2026-12-13 |
+| **Severity** | High |
+| **Status** | Open |
+| **Area** | Artwork, track matching |
+| **Album** | *The Sickness* — Disturbed (2000) |
+| **Affected tracks** | "Down with the Sickness" (confirmed); check the rest of the album |
+
+**Symptoms**
+
+- No embedded cover art on the downloaded tracks (and no usable folder cover).
+- "Down with the Sickness" is **3:37**, the short/radio edit, instead of the
+  **4:38** album version.
+
+**Expected**
+
+- Every track carries the album cover, matching the other correctly ripped
+  albums.
+- Album tracks are the full album versions; singles/edits never take priority.
+
+**Evidence to capture when reproducing**
+
+- `ffprobe` duration of the downloaded file vs. the MusicBrainz track length.
+- Whether `cover.jpg` exists in the album folder and whether the audio file has
+  an embedded picture stream.
+- The MusicBrainz release ID the app resolved, and whether
+  `coverartarchive.org/release/<id>/front-500` returns 200.
+
+**Suspected cause (not yet reproduced)**
+
+- *Artwork:* the resolved release has no front image in the Cover Art Archive,
+  and `fetch_cover()` has no release-group fallback.
+- *Duration:* `ytsearch1:` returned a radio-edit/single upload first; there is
+  no duration comparison against the album track.
+
+**Fix** (branch `fix/reported-issues`)
+
+- *Track matching:* `download.rs` now asks yt-dlp for ten flat search hits
+  (`--flat-playlist -J`), ranks them, and downloads the chosen video by ID.
+  Ranking strongly prefers a duration within 2 s of the MusicBrainz length,
+  then the artist's own channel or `- Topic` channel, then an unmodified title;
+  "live", "cover", "lyrics", "reaction", "preview", "sampler" and similar are
+  penalised. A hit more than 45 s off the album length (or far shorter than the
+  album track) is rejected. If every hit is unusable the track fails with
+  "no upload matches the album version (4:38)" instead of writing a radio edit.
+- *Artwork:* `fetch_cover()` requests `front-1200` first, then the full scan,
+  then the release-group image, retries once on a transient failure, and
+  rejects responses that are not JPEG/PNG/WebP. `front-500` is no longer used.
+- Reproduced against a real search: the app now picks the official audio
+  (4:39) over the official music video (3:38).
+
+**Verification**
+
+- [ ] Delete the album folder, then re-download (existing files are skipped).
+- [ ] Cover present and embedded at ≥ 1000 px on the long edge.
+- [ ] "Down with the Sickness" is 4:38 (±2 s).
+- [ ] Re-running the album is idempotent (no duplicate downloads).
+
+---
+
+### BUG-002 — *Indestructible* — Disturbed
+
+| Field | Value |
+|---|---|
+| **ID** | BUG-002 |
+| **Reported** | 2026-12-13 |
+| **Severity** | High |
+| **Status** | Open |
+| **Area** | Artwork quality, track matching, audio quality |
+| **Album** | *Indestructible* — Disturbed (2008) |
+| **Affected tracks** | "Inside the Fire" (confirmed); likely the whole album |
+
+**Symptoms**
+
+- Cover art is visibly low resolution.
+- Tracks begin with a **spoken disclaimer/intro** before the music ("Inside the
+  Fire" confirmed) — something other than the song alone was downloaded.
+- The album as a whole sounds **low quality** compared with good sources.
+
+**Expected**
+
+- The clean album track, no spoken intro or commentary.
+- The best available audio, not a low-bitrate re-upload.
+- A cover at least as good as the original album scan.
+
+**Evidence to capture when reproducing**
+
+- Cover dimensions (`ffprobe`/image metadata) and the source URL used.
+- First 10 seconds of "Inside the Fire" (does it contain speech?).
+- `ffprobe` bitrate/codec of the downloaded audio.
+- The YouTube video ID/title/channel that yt-dlp selected.
+
+**Suspected cause (not yet reproduced)**
+
+- *Cover:* `fetch_cover()` requests `front-500`, a **500 px thumbnail** by
+  design, even when the archive holds a much larger scan.
+- *Intro / quality:* the first `ytsearch1:` hit is a re-upload rather than the
+  official album upload; no channel preference, duration check or bitrate
+  preference is applied.
+
+**Fix** (branch `fix/reported-issues`)
+
+- *Cover:* same artwork chain as BUG-001 — `front-1200` instead of the 500 px
+  thumbnail, full scan and release-group fallbacks, one retry, image validation.
+- *Spoken intro / quality:* the ranked search from BUG-001 rejects the
+  re-upload-with-commentary case (title penalties for "preview", "commentary",
+  "interview", "review", "live", "cover") and prefers the official artist or
+  Topic upload, which also carries the best public audio. A hit whose length is
+  more than 45 s from the MusicBrainz track is never downloaded.
+- The audio codec settings were already optimal (`bestaudio`,
+  `--audio-quality 0`, Opus copied untouched); the low quality came from the
+  chosen upload, not from the transcode.
+
+**Verification**
+
+- [ ] Delete the album folder, then re-download (existing files are skipped).
+- [ ] No speech before the music on any track.
+- [ ] Cover is high resolution (≥ 1000 px on the long edge).
+- [ ] Audio quality is representative of the best public upload.
+
+---
+
+### BUG-003 — *Glow* — Countless Skies
+
+| Field | Value |
+|---|---|
+| **ID** | BUG-003 |
+| **Reported** | 2026-12-13 |
+| **Severity** | Medium |
+| **Status** | Open |
+| **Area** | Artwork |
+| **Album** | *Glow* — Countless Skies |
+| **Affected tracks** | All |
+
+**Symptoms**
+
+- No cover art at all, neither in the folder nor embedded.
+
+**Expected**
+
+- A cover whenever the Cover Art Archive has one for the release **or its
+  release group**.
+
+**Evidence to capture when reproducing**
+
+- The resolved release ID and the HTTP status from
+  `coverartarchive.org/release/<id>/front-500`.
+- Whether `coverartarchive.org/release-group/<rg-id>/front-500` has an image.
+
+**Suspected cause (not yet reproduced)**
+
+- The release has no front image attached in the Cover Art Archive; the client
+  never falls back to the release-group image.
+
+**Fix** (branch `fix/reported-issues`)
+
+- `fetch_cover()` now receives the release-group MBID from `AlbumTags` and tries
+  `coverartarchive.org/release-group/<rg>/front-1200` and `/front` after the
+  release's own two URLs. Transient failures are retried once.
+- A failure is now reported on the progress event ("No album artwork: …")
+  instead of disappearing silently.
+
+**Verification**
+
+- [ ] Delete the album folder, then re-download.
+- [ ] Cover present and identical to the official album art.
+- [ ] Works for a release that only has release-group art.
+
+---
+
+### BUG-004 — *New Dawn* — Countless Skies
+
+| Field | Value |
+|---|---|
+| **ID** | BUG-004 |
+| **Reported** | 2026-12-13 |
+| **Severity** | Low |
+| **Status** | Won't fix (LRCLIB data) |
+| **Area** | Lyrics |
+| **Album** | *New Dawn* — Countless Skies |
+| **Affected tracks** | "Ethereal" (confirmed); spot-check the rest |
+
+**Symptoms**
+
+- Embedded lyrics for "Ethereal" are not 100 % accurate.
+
+**Expected**
+
+- The best lyrics LRCLIB has for this recording. If LRCLIB only has an
+  imperfect transcription, that is acceptable — but the app should not pick a
+  *worse* record when a better one exists.
+
+**Evidence to capture when reproducing**
+
+- The raw LRCLIB response for the exact and search endpoints.
+- Which record the client selected and its duration/album fields.
+- Whether the mismatch is transcription errors ("best available") or a
+  wrong-version/wrong-song record ("selection bug").
+
+**Suspected cause (not yet reproduced)**
+
+- Either the LRCLIB record itself is imperfect (data, not code), or the client
+  takes the **first** duration-matching search result (`lyrics.rs:152`,
+  `find_map`) without preferring an exact album/duration match.
+
+**Fix / outcome** (branch `fix/reported-issues`)
+
+- Code change kept: `lyrics.rs` now reads the record's `albumName` and ranks
+  every duration-qualifying search hit instead of taking the first
+  (`find_map` → scored `max_by_key`). An album-title match is worth 40 points
+  and an exact duration match 30, so a live/compilation record no longer wins
+  just because it appears earlier in the list.
+- **The improvement does not change this track.** LRCLIB returns three records
+  for "Ethereal" — albums *New Dawn*, *Countless Skies* and *Countless Skies
+  (EP)*, all at 364–365 s — and their plain lyrics are byte-identical
+  (SHA-256 prefix `4569326BEA2AAF14`). There is no better record to select, so
+  the entry is closed as `Won't fix`; the imperfection is in the database.
+
+**Verification**
+
+- [x] The selected record is the best available one: the *New Dawn* record wins
+      the new ranking, and all candidates carry the same text.
+- [x] No better record exists, so the entry is closed as `Won't fix` with the
+      raw LRCLIB evidence recorded above.
+
+---
+
+## Template for new entries
+
+```markdown
+### BUG-00N — <Album> — <Artist>
+
+| Field | Value |
+|---|---|
+| **ID** | BUG-00N |
+| **Reported** | YYYY-MM-DD |
+| **Severity** | Low / Medium / High / Critical |
+| **Status** | Open |
+| **Area** | Artwork / Track matching / Audio quality / Lyrics / Lookup / UI / Update |
+| **Album** | *Title* — Artist (year) |
+| **Affected tracks** | |
+
+**Symptoms**
+
+- What the user sees/hears.
+
+**Expected**
+
+- What should happen instead.
+
+**Evidence to capture when reproducing**
+
+- Commands, files, IDs, HTTP statuses.
+
+**Suspected cause (not yet reproduced)**
+
+- Hypothesis, clearly marked as unverified.
+
+**Fix**
+
+- Commit: `<sha>` — what changed and why.
+
+**Verification**
+
+- [ ] Check that proves the fix.
+```
