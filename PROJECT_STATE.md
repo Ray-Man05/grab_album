@@ -25,7 +25,7 @@ logic in the backend.
 |---|---|
 | Repository | Public, MIT, `Ray-Man05/grab_album` |
 | Release | [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0) published 2026-12-07 |
-| CI | Green: fmt, clippy, 79 tests, `node --check` |
+| CI | Green: fmt, clippy, 81 tests, `node --check` |
 | Windows | Works; download, tool setup, signing and portable exe verified |
 | Linux | Bundles build; **not smoke-tested** on a real desktop |
 | macOS | DMG builds; **ffmpeg is not auto-installed**, so a fresh Mac cannot download until it is installed |
@@ -100,7 +100,9 @@ runner (`tools::run_bounded`). It drains both pipes, emits a heartbeat every
 (search/update) or 10 minutes (track). yt-dlp itself uses a 60 s socket timeout
 and five retries, which is what the slow-link report needed. A failed track is
 retried up to three times with fresh stream URLs, and the first failure of an
-album also checks for a yt-dlp update once, even when that update fails.
+album also checks for a yt-dlp update once, even when that update fails. A
+YouTube age gate is recognised separately (it is not a media 403), returns an
+actionable message, and is not retried.
 
 Before the first download, `prepare_tools` installs anything missing. A dropped
 tool download resumes from the bytes already on disk and retries with backoff;
@@ -204,6 +206,14 @@ cover is downloaded, saved as `cover.jpg` and embedded in each track. Set it to
 `false` to download audio only. The key is optional, so older configs still
 load.
 
+`[download] cookies_file` and `cookies_from_browser` (both empty by default)
+attach a signed-in YouTube session for age-restricted tracks. `cookies_file`
+points to a Netscape-format export and takes precedence; `cookies_from_browser`
+names a browser yt-dlp can read directly (`firefox`, `chrome:Default`, ...).
+Nothing is read unless one is set, and the arguments go to both the search and
+the track run. A configured but missing cookie file fails before downloading with
+a clear message.
+
 `[tools]` controls setup and updates:
 
 - `auto_update` (default `true`) checks the app-managed `yt-dlp` once per
@@ -286,7 +296,7 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 - The portable exe starts cleanly.
 - CI passed on `master`; the release workflow passed on Windows, Linux and
   macOS.
-- `cargo test`: 79 passed, 4 ignored (live/e2e probes).
+- `cargo test`: 81 passed, 4 ignored (live/e2e probes).
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
   `node --check src/frontend/main.js` are clean.
 - Album lookup, language editions, tags, cover art, lyrics, multi-format
@@ -301,6 +311,13 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
   media host while every other track downloaded. The same video downloaded in
   12.6 s with the same arguments minutes later. Failed tracks are now retried up
   to three times, and each attempt gets fresh stream URLs.
+- **Age gate vs. 403 (BUG-007)**: the reported video has `age_limit: 0` and
+  `availability: public`; two genuine age-gated videos fail during extraction
+  with `Sign in to confirm your age`, not a media 403. The app now returns a
+  specific sign-in message instead of retrying, and can pass optional
+  `cookies_file`/`cookies_from_browser` to yt-dlp. A forced age-gate run in the
+  built app logged the message and moved to the next track without an update or
+  retry.
 - **Album re-download (BUG-001/005/006)**: on 2026-12-13, *The Sickness* was
   re-downloaded with **Overwrite**: 12 of 12 tracks written, every one an
   official audio upload, "Down With the Sickness" at 4:38.7, `cover.jpg`
@@ -345,6 +362,9 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 - **403 retry (BUG-006)**: a forced first-attempt `403` in the built app logged
   the retry and downloaded the track on attempt 2; a natural `403` has not been
   seen since the fix.
+- **Age-gated track with cookies (BUG-007)**: the detection, message and cookie
+  argument plumbing are unit-tested, but no real age-gated track has been
+  downloaded with a signed-in account.
 
 ## Platform support
 
@@ -452,6 +472,10 @@ Ordered by what most affects whether the shipped app works for someone else.
 - Updater artifacts require the signing key; a bare `cargo build` does not
   produce an installable/updatable bundle.
 - `yt-dlp` is GPL-licensed; review obligations before redistributing it.
+- **Age-restricted tracks need a signed-in YouTube account.** The app can pass
+  `cookies_from_browser`/`cookies_file`, but downloading one with real
+  credentials has not been tested. Anonymous downloads fail with a specific
+  sign-in message; retrying or updating yt-dlp cannot clear it.
 - ffmpeg's MP3 muxer writes lyrics as `TXXX:USLT`, so MP3 files get a real
   `USLT` frame from a small `lofty` pass after ffmpeg finishes.
 

@@ -76,6 +76,12 @@ If one track fails (for example `HTTP Error 403` from the stream host), the app
 checks for a `yt-dlp` update once and retries the track with fresh stream URLs.
 A track that still fails is reported on its own; the rest of the album continues.
 
+Some tracks are age-restricted by YouTube. They fail during lookup, before any
+media is requested, and need a signed-in account. Set `cookies_from_browser`
+(for example `"firefox"`) or `cookies_file` (a Netscape `cookies.txt` export)
+under `[download]` to supply your own session; the app never reads browser
+cookies unless one of those keys is set.
+
 ## Configuration
 
 Defaults live in [`src-tauri/config.toml`](src-tauri/config.toml). To override
@@ -87,7 +93,7 @@ them, copy the file to:
 
 Only the keys you want to change are needed. Settings cover result limits,
 score thresholds, preferred countries, network retry/throttle, audio format,
-lyrics, cover art, and tool updates.
+lyrics, cover art, optional YouTube cookies, and tool updates.
 
 ## Build from source
 

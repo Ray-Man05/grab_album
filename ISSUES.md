@@ -31,6 +31,7 @@ reported verbally and written down the same day.
 | [BUG-004](#bug-004--new-dawn--countless-skies) | *New Dawn* — Countless Skies | Lyrics for "Ethereal" are not accurate | Low | Won't fix (LRCLIB data) | 2026-12-13 | — |
 | [BUG-005](#bug-005--all-downloads--slow-link-stall) | All downloads | A matched track hangs for minutes, then fails after the yt-dlp update also times out | High | Fixed on branch | 2026-12-13 | — |
 | [BUG-006](#bug-006--all-downloads--403-on-video-data) | All downloads | A matched track fails with `HTTP Error 403: Forbidden` while every other track downloads | High | Fixed on branch | 2026-12-13 | — |
+| [BUG-007](#bug-007--all-downloads--age-gated-tracks) | All downloads | Suspected that the 403 was an age gate; age-restricted tracks need a signed-in account | Medium | Fix in progress | 2026-12-13 | — |
 
 ## Cross-cutting themes
 
@@ -66,6 +67,11 @@ Worth reading before fixing individual entries:
    one download attempt per track, so a fresh URL was never requested. A failed
    track is now retried up to three times; each attempt extracts new stream URLs
    and the album still moves on if all attempts fail.
+6. **Age restriction is a different failure, not a 403.** An age-gated video
+   fails while yt-dlp reads the watch page (`Sign in to confirm your age`); no
+   media URL is requested. Only cookies from a signed-in account can clear it.
+   The app now detects that message, explains it, and does not waste the retry
+   loop or a yt-dlp update on it.
 
 ## Details
 
@@ -439,13 +445,74 @@ the next request.
       (12.6 s).
 - [x] The album completed 11 of 12 tracks in the same run; only the 403 track
       failed before the fix.
-- [x] `cargo test` (79 passed, 4 ignored), `cargo clippy --all-targets -- -D
+- [x] `cargo test` (81 passed, 4 ignored), `cargo clippy --all-targets -- -D
       warnings` and `cargo fmt --check` are clean.
 - [x] Built-app run: a forced first-attempt `403` (test wrapper around the real
       yt-dlp) logged `yt-dlp failed — checking for an update, then retrying the
       track…`, then `Retrying the track (2/3).`, and the track downloaded on the
       retry.
 - [ ] A natural `403` has not occurred since the fix; watch the next real run.
+
+---
+
+### BUG-007 — All downloads — age-gated tracks
+
+| Field | Value |
+|---|---|
+| **ID** | BUG-007 |
+| **Reported** | 2026-12-13 |
+| **Severity** | Medium |
+| **Status** | Fix in progress |
+| **Area** | YouTube authentication |
+| **Album** | Not observed on a specific album; raised while diagnosing BUG-006 |
+| **Affected tracks** | Any upload YouTube marks 18+ |
+
+**Symptoms**
+
+- The BUG-006 `HTTP 403` raised the question whether the chosen video was
+  age-restricted, which would need a different fix.
+
+**Diagnosis (2026-12-13)**
+
+- The reported video (`aEx8XyOvmnM`, "Down with the Sickness [Official Audio]")
+  is **not** age-restricted: yt-dlp reports `age_limit: 0`,
+  `availability: public`, 43 formats, and a ranged request to its Opus stream
+  returned `206 Partial Content`.
+- Genuine age gates fail earlier and with a different message. `zykMWuCsKyw`
+  and `HtVdAasjOgU` (an embeddable test trailer) both fail during extraction:
+  `Sign in to confirm your age. This video may be inappropriate for some
+  users.` The `web_embedded` client no longer bypasses them either.
+- `R9pAIkG08kI` returns a third, separate error (`not available in your
+  country`).
+- Conclusion: the observed 403 was a stale/denied media URL (BUG-006), not an
+  age gate. Retrying or updating yt-dlp cannot clear a real age gate.
+
+**Fix** (branch `fix/album-matching-and-redownload`)
+
+- yt-dlp stderr is checked for age-gate phrases (`confirm your age`, `content is
+  age-restricted`, `video is age-restricted`, `account age-verification`).
+  Those failures return a specific sign-in message and skip the update/retry
+  loop.
+- Optional `[download] cookies_file` (Netscape export) or
+  `cookies_from_browser` (`firefox`, `chrome:Default`, ...) is passed to both
+  the search and the track download. Both keys are empty by default, so nothing
+  reads browser cookies unless the user opts in.
+- A configured but missing `cookies_file` fails before downloading with the path
+  in the message.
+
+**Verification**
+
+- [x] Unit test: the real age-gate messages are recognised, the media-host 403
+      is not, and the cookie-configured message differs.
+- [x] Unit test: cookie arguments are opt-in, the file takes precedence, a
+      missing file is rejected, and whitespace is trimmed.
+- [x] Live probes of three age-gated or blocked videos show the distinct
+      extraction errors.
+- [x] Built-app run with a forced age gate: the log showed
+      `YouTube age-restricts this track…`, no update check and no
+      `Retrying the track` line, and the next track started.
+- [ ] Download one real age-gated track with a signed-in account's cookies; not
+      tested (no account used for the probe).
 
 ---
 
