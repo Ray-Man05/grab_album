@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
@@ -676,6 +677,19 @@ fn fetch_cover(
 /// BUG-002); a handful is enough to find the official album upload.
 const SEARCH_RESULTS: usize = 10;
 
+/// yt-dlp used to give up after 20 s and two retries. On a link that pauses
+/// for half a minute per read (which is what the reported stall looked like),
+/// that is not enough to finish a 3 MB track, so every track failed.
+const SOCKET_TIMEOUT_SECS: &str = "60";
+const YT_DLP_RETRIES: &str = "5";
+const YT_DLP_FRAGMENT_RETRIES: &str = "5";
+
+/// Hard ceilings. No search or track may block the album forever, and a slow
+/// but working download still has room to finish (a 3–4 MB track needs well
+/// under a minute on any usable link).
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(180);
+const TRACK_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// Tracks the album length by this many seconds are treated as a different
 /// recording (single edit, preview, extended mix).
 const DURATION_HARD_LIMIT: f64 = 45.0;
@@ -770,6 +784,7 @@ fn format_duration(seconds: f64) -> String {
 
 /// Ask yt-dlp for a flat list of search hits (metadata only, no download).
 fn search_candidates(
+    app: &AppHandle,
     yt_dlp: &Path,
     ffmpeg_dir: &Path,
     query: &str,
@@ -780,17 +795,27 @@ fn search_candidates(
         .arg("--no-playlist")
         .arg("--no-warnings")
         .arg("--socket-timeout")
-        .arg("20")
+        .arg(SOCKET_TIMEOUT_SECS)
         .arg("--retries")
-        .arg("2")
+        .arg(YT_DLP_RETRIES)
         .arg("--ffmpeg-location")
         .arg(ffmpeg_dir)
         .arg("-J")
         .arg(format!("ytsearch{SEARCH_RESULTS}:{query}"));
 
-    let output = cmd
-        .output()
-        .map_err(|e| format!("could not run yt-dlp search: {e}"))?;
+    let output = tools::run_bounded(&mut cmd, SEARCH_TIMEOUT, |elapsed| {
+        emit(
+            app,
+            "search",
+            0,
+            0,
+            format!(
+                "YouTube is answering slowly; still searching ({}s)…",
+                elapsed.as_secs()
+            ),
+        );
+    })
+    .map_err(|err| format!("could not run yt-dlp search: {err}"))?;
     if !output.status.success() {
         let message = tail(&output.stderr, 200);
         return Err(if message.is_empty() {
@@ -924,6 +949,7 @@ fn pick_candidate<'a>(
 /// Fetch one track's audio into `scratch`, returning yt-dlp's output so the
 /// caller can decide whether a failed run is worth retrying after an update.
 fn run_yt_dlp(
+    app: &AppHandle,
     yt_dlp: &Path,
     ffmpeg_dir: &Path,
     target: &str,
@@ -937,9 +963,11 @@ fn run_yt_dlp(
         .arg("--no-progress")
         .arg("--no-mtime")
         .arg("--socket-timeout")
-        .arg("20")
+        .arg(SOCKET_TIMEOUT_SECS)
         .arg("--retries")
-        .arg("3")
+        .arg(YT_DLP_RETRIES)
+        .arg("--fragment-retries")
+        .arg(YT_DLP_FRAGMENT_RETRIES)
         // YouTube's Opus stream is copied into the output untouched, so
         // preferring it avoids a lossy transcode. Other targets need whatever
         // the best available source is.
@@ -967,9 +995,21 @@ fn run_yt_dlp(
         .arg(ffmpeg_dir)
         .arg("-o")
         .arg(scratch.join("track.%(ext)s"))
-        .arg(target)
-        .output()
-        .map_err(|e| format!("could not run yt-dlp: {e}"))
+        .arg(target);
+
+    tools::run_bounded(&mut cmd, TRACK_TIMEOUT, |elapsed| {
+        emit(
+            app,
+            "download",
+            0,
+            0,
+            format!(
+                "Audio is downloading slowly; still working ({}s)…",
+                elapsed.as_secs()
+            ),
+        );
+    })
+    .map_err(|err| format!("could not run yt-dlp: {err}"))
 }
 
 /// Move the finished track into place. `std::fs::rename` refuses to replace an
@@ -1017,7 +1057,7 @@ fn download_one(
 
     // Compare several search hits instead of trusting the first one, which is
     // how a radio edit or a re-upload with commentary used to be downloaded.
-    let target = match search_candidates(&tools.yt_dlp, &ffmpeg_dir, &query) {
+    let target = match search_candidates(app, &tools.yt_dlp, &ffmpeg_dir, &query) {
         Ok(candidates) if candidates.is_empty() => {
             emit(
                 app,
@@ -1079,12 +1119,14 @@ fn download_one(
         }
     };
 
-    let mut output = run_yt_dlp(&tools.yt_dlp, &ffmpeg_dir, &target, &scratch, audio)?;
+    let mut output = run_yt_dlp(app, &tools.yt_dlp, &ffmpeg_dir, &target, &scratch, audio)?;
     let mut raw = scratch.join(format!("track.{}", audio.extension()));
 
-    // YouTube breaks yt-dlp regularly. When a track fails and the app has not
-    // refreshed yt-dlp yet for this album, update it and retry once. This is
-    // what keeps old installs working without asking the user to do anything.
+    // YouTube breaks yt-dlp regularly and a CDN read can fail once. After a
+    // failed track the app updates yt-dlp once per album and retries the
+    // download **even when the update fails**: the reported stall happened
+    // because a timed-out GitHub check skipped the retry, and the old code
+    // then gave up on a transient googlevideo error.
     if (!output.status.success() || !raw.is_file()) && !*yt_dlp_refreshed {
         *yt_dlp_refreshed = true;
         emit(
@@ -1092,18 +1134,26 @@ fn download_one(
             "tools",
             0,
             0,
-            "yt-dlp failed — updating it and retrying the track…",
+            "yt-dlp failed — checking for an update, then retrying the track…",
         );
-        if tools::update_yt_dlp(app).is_ok() {
-            if let Ok(fresh) = Tools::require() {
-                *tools = fresh;
+        match tools::update_yt_dlp(app) {
+            Ok(()) => {
+                if let Ok(fresh) = Tools::require() {
+                    *tools = fresh;
+                }
             }
-            let _ = std::fs::remove_dir_all(&scratch);
-            std::fs::create_dir_all(&scratch)
-                .map_err(|e| format!("could not create temp dir: {e}"))?;
-            output = run_yt_dlp(&tools.yt_dlp, &ffmpeg_dir, &target, &scratch, audio)?;
-            raw = scratch.join(format!("track.{}", audio.extension()));
+            Err(err) => emit(
+                app,
+                "tools",
+                0,
+                0,
+                format!("Update skipped ({err}); retrying the track anyway…"),
+            ),
         }
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).map_err(|e| format!("could not create temp dir: {e}"))?;
+        output = run_yt_dlp(app, &tools.yt_dlp, &ffmpeg_dir, &target, &scratch, audio)?;
+        raw = scratch.join(format!("track.{}", audio.extension()));
     }
 
     if !output.status.success() || !raw.is_file() {

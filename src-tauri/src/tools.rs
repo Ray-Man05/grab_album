@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -38,6 +38,11 @@ const DOWNLOAD_ATTEMPTS: u32 = 6;
 /// every read, not to the whole transfer, so a slow but healthy link is fine;
 /// a stalled connection is detected in two minutes and resumed.
 const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// A `yt-dlp --update-to` run that has not finished in three minutes is treated
+/// as a network failure. Without this, a stalled GitHub connection blocked the
+/// album indefinitely.
+const YT_DLP_UPDATE_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Serialise each tool separately so a long ffmpeg download never blocks a
 /// yt-dlp update (or a track retry) and vice versa.
@@ -259,6 +264,125 @@ pub fn hidden_command(program: &Path) -> Command {
     Command::new(program)
 }
 
+/// A child process that could not be started, or did not finish in time.
+#[derive(Debug)]
+pub struct RunFailure {
+    pub message: String,
+    pub timed_out: bool,
+}
+
+impl std::fmt::Display for RunFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+/// How often a long-running child reports that it is still alive.
+const CHILD_HEARTBEAT: Duration = Duration::from_secs(15);
+
+/// Run a child with piped output and a hard deadline.
+///
+/// Both pipes are drained on reader threads, so a chatty process (yt-dlp's
+/// `-J` dump is hundreds of kilobytes) can never fill a pipe and deadlock.
+/// `on_heartbeat` runs every 15 seconds with the elapsed time, which keeps a
+/// slow download visible in the UI instead of looking frozen.
+///
+/// On timeout the whole process tree is killed; yt-dlp's Windows build is a
+/// PyInstaller bootloader that runs the real work in a child process.
+pub fn run_bounded(
+    cmd: &mut Command,
+    timeout: Duration,
+    mut on_heartbeat: impl FnMut(Duration),
+) -> Result<std::process::Output, RunFailure> {
+    use std::process::Stdio;
+
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|err| RunFailure {
+        message: format!("could not start the process: {err}"),
+        timed_out: false,
+    })?;
+    let pid = child.id();
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let out_reader = std::thread::spawn(move || read_pipe(stdout));
+    let err_reader = std::thread::spawn(move || read_pipe(stderr));
+
+    let start = Instant::now();
+    let mut last_heartbeat = Duration::ZERO;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = out_reader.join().unwrap_or_default();
+                let stderr = err_reader.join().unwrap_or_default();
+                return Ok(std::process::Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) => {}
+            Err(err) => {
+                kill_tree(pid, &mut child);
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err(RunFailure {
+                    message: format!("could not wait for the process: {err}"),
+                    timed_out: false,
+                });
+            }
+        }
+
+        let elapsed = start.elapsed();
+        if elapsed >= timeout {
+            kill_tree(pid, &mut child);
+            let _ = out_reader.join();
+            let stderr = err_reader.join().unwrap_or_default();
+            let last = tail(&stderr, 240);
+            let minutes = timeout.as_secs().div_ceil(60).max(1);
+            return Err(RunFailure {
+                message: if last.is_empty() {
+                    format!("it ran for {minutes} minute(s) without finishing")
+                } else {
+                    format!("it ran for {minutes} minute(s) without finishing: {last}")
+                },
+                timed_out: true,
+            });
+        }
+
+        if elapsed.saturating_sub(last_heartbeat) >= CHILD_HEARTBEAT {
+            last_heartbeat = elapsed;
+            on_heartbeat(elapsed);
+        }
+
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn read_pipe<R: Read>(pipe: Option<R>) -> Vec<u8> {
+    let mut buffer = Vec::new();
+    if let Some(mut pipe) = pipe {
+        let _ = pipe.read_to_end(&mut buffer);
+    }
+    buffer
+}
+
+fn kill_tree(pid: u32, child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::process::Stdio;
+        let _ = hidden_command(Path::new("taskkill"))
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 pub fn tail(text: &[u8], max: usize) -> String {
     let text = String::from_utf8_lossy(text);
     let trimmed = text.trim();
@@ -406,11 +530,24 @@ fn update_yt_dlp_inner(app: &AppHandle) -> Result<(), String> {
         None,
     );
 
-    let output = hidden_command(&current)
+    let mut update = hidden_command(&current);
+    update
         .arg("--ignore-config")
+        .arg("--socket-timeout")
+        .arg("30")
         .arg("--update-to")
-        .arg("stable")
-        .output();
+        .arg("stable");
+    let output = run_bounded(&mut update, YT_DLP_UPDATE_TIMEOUT, |elapsed| {
+        emit(
+            app,
+            "yt-dlp",
+            format!(
+                "Still checking yt-dlp for updates ({}s)…",
+                elapsed.as_secs()
+            ),
+            None,
+        );
+    });
 
     let updated = match output {
         Ok(out) if out.status.success() => {
@@ -466,13 +603,24 @@ fn update_yt_dlp_inner(app: &AppHandle) -> Result<(), String> {
             );
             false
         }
-        Err(err) => {
+        Err(failure) => {
             emit(
                 app,
                 "yt-dlp",
-                format!("Could not run yt-dlp ({err}); installing a managed copy…"),
+                if failure.timed_out {
+                    format!("yt-dlp update failed: {failure}")
+                } else {
+                    format!("Could not run yt-dlp ({failure}); installing a managed copy…")
+                },
                 None,
             );
+            if failure.timed_out {
+                // The GitHub connection stalled. Downloading a 24 MB managed
+                // copy over the same link would only add another long wait.
+                return Err(
+                    "the installed yt-dlp could not be updated; check your connection".into(),
+                );
+            }
             false
         }
     };
@@ -1136,6 +1284,41 @@ mod tests {
     fn tail_keeps_the_end_of_long_output() {
         assert_eq!(tail(b"one two three", 7), "o three");
         assert_eq!(tail(b"short", 20), "short");
+    }
+
+    #[test]
+    fn run_bounded_captures_output() {
+        let mut cmd = if cfg!(windows) {
+            let mut cmd = hidden_command(Path::new("cmd"));
+            cmd.args(["/C", "echo hello"]);
+            cmd
+        } else {
+            let mut cmd = hidden_command(Path::new("sh"));
+            cmd.args(["-c", "echo hello"]);
+            cmd
+        };
+
+        let output = run_bounded(&mut cmd, Duration::from_secs(10), |_| {}).unwrap();
+        assert!(output.status.success());
+        assert_eq!(tail(&output.stdout, 100), "hello");
+    }
+
+    #[test]
+    fn run_bounded_kills_a_hung_process() {
+        let mut cmd = if cfg!(windows) {
+            let mut cmd = hidden_command(Path::new("cmd"));
+            cmd.args(["/C", "ping -n 6 127.0.0.1"]);
+            cmd
+        } else {
+            let mut cmd = hidden_command(Path::new("sh"));
+            cmd.args(["-c", "sleep 6"]);
+            cmd
+        };
+
+        let start = Instant::now();
+        let failure = run_bounded(&mut cmd, Duration::from_millis(400), |_| {}).unwrap_err();
+        assert!(failure.timed_out, "{}", failure.message);
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[cfg(windows)]
