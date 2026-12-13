@@ -395,7 +395,7 @@ Ordered by what most affects whether the shipped app works for someone else.
 10. **Download queue and history** for several albums.
 11. **Per-track retry/resume** and a manual match override for failures.
 12. **Cover Art Archive fallback** to release-group art when a release has no
-    cover. _Done on `fix/reported-issues`._
+    cover. _Done on `fix/album-matching-and-redownload`._
 13. **Optional `.lrc` sidecars** for players that do not read tag lyrics.
 14. **Cache resolved YouTube video IDs** to speed up re-runs and reduce `403`s.
 15. **Release automation**: a version-sync test (Cargo vs `tauri.conf.json`),

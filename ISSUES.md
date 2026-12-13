@@ -102,7 +102,7 @@ Worth reading before fixing individual entries:
 - *Duration:* `ytsearch1:` returned a radio-edit/single upload first; there is
   no duration comparison against the album track.
 
-**Fix** (branch `fix/reported-issues`)
+**Fix** (branch `fix/album-matching-and-redownload`)
 
 - *Track matching:* `download.rs` now asks yt-dlp for ten flat search hits
   (`--flat-playlist -J`), ranks them, and downloads the chosen video by ID.
@@ -170,7 +170,7 @@ Worth reading before fixing individual entries:
   official album upload; no channel preference, duration check or bitrate
   preference is applied.
 
-**Fix** (branch `fix/reported-issues`)
+**Fix** (branch `fix/album-matching-and-redownload`)
 
 - *Cover:* same artwork chain as BUG-001 — `front-1200` instead of the 500 px
   thumbnail, full scan and release-group fallbacks, one retry, image validation.
@@ -227,7 +227,7 @@ Worth reading before fixing individual entries:
 - The release has no front image attached in the Cover Art Archive; the client
   never falls back to the release-group image.
 
-**Fix** (branch `fix/reported-issues`)
+**Fix** (branch `fix/album-matching-and-redownload`)
 
 - `fetch_cover()` now receives the release-group MBID from `AlbumTags` and tries
   `coverartarchive.org/release-group/<rg>/front-1200` and `/front` after the
@@ -280,7 +280,7 @@ Worth reading before fixing individual entries:
   takes the **first** duration-matching search result (`lyrics.rs:152`,
   `find_map`) without preferring an exact album/duration match.
 
-**Fix / outcome** (branch `fix/reported-issues`)
+**Fix / outcome** (branch `fix/album-matching-and-redownload`)
 
 - Code change kept: `lyrics.rs` now reads the record's `albumName` and ranks
   every duration-qualifying search hit instead of taking the first
