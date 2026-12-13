@@ -1,6 +1,7 @@
 # Grab Album — Project State
 
-_Last updated: 2026-12-11 · v0.1.0 (published) · default branch `master`_
+_Last updated: 2026-12-13 · v0.1.0 (published) · default branch `master` ·
+open fixes on `fix/reported-issues`_
 
 ## What it is
 
@@ -24,14 +25,14 @@ logic in the backend.
 |---|---|
 | Repository | Public, MIT, `Ray-Man05/grab_album` |
 | Release | [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0) published 2026-12-07 |
-| CI | Green: fmt, clippy, 63 tests, `node --check` |
+| CI | Green: fmt, clippy, 73 tests, `node --check` |
 | Windows | Works; download, tool setup, signing and portable exe verified |
 | Linux | Bundles build; **not smoke-tested** on a real desktop |
 | macOS | DMG builds; **ffmpeg is not auto-installed**, so a fresh Mac cannot download until it is installed |
 | Self-update | Wired and signature-verified; **install → update → relaunch not exercised** |
 | In-app settings | Theme, single-field and cover-art only; **format, lyrics and music folder are TOML-only** |
 | Code signing | None; SmartScreen and Gatekeeper warn on first install |
-| Issue tracker | Open, no issues reported |
+| Issue tracker | [`ISSUES.md`](ISSUES.md): BUG-001–003 fixed on the branch, BUG-004 `Won't fix` (LRCLIB data) |
 
 ## Stack and layout
 
@@ -62,7 +63,9 @@ src-tauri/config.toml  tunable defaults
 - `plan` — release details give the ordered tracklist.
 - `track` / `skip` / `track-done` / `track-error` — per-track work.
   Existing files are skipped, so re-running an album is cheap.
-- `artwork` - front cover from the Cover Art Archive, saved as `cover.jpg`.
+- `artwork` — front cover from the Cover Art Archive, saved as `cover.jpg`.
+  The app tries a 1200 px release image, the full scan, then the release-group
+  image before giving up.
   It is embedded in every container that can carry art (MP3, M4A/AAC/ALAC,
   FLAC, Opus and Vorbis). ffmpeg writes the cover for the first four; Ogg
   covers are added afterwards as a base64 FLAC `PICTURE` block in
