@@ -98,6 +98,12 @@ pub struct DownloadSettings {
     /// Fetch and embed the album cover.
     #[serde(default = "default_true")]
     pub cover_art: bool,
+    /// Netscape-format `cookies.txt` for age-restricted tracks.
+    #[serde(default)]
+    pub cookies_file: String,
+    /// Browser to read YouTube cookies from, e.g. `firefox`.
+    #[serde(default)]
+    pub cookies_from_browser: String,
 }
 
 fn default_true() -> bool {
@@ -109,6 +115,8 @@ impl Default for DownloadSettings {
         Self {
             format: AudioFormat::Opus.yt_dlp_name().to_string(),
             cover_art: true,
+            cookies_file: String::new(),
+            cookies_from_browser: String::new(),
         }
     }
 }
@@ -116,6 +124,38 @@ impl Default for DownloadSettings {
 impl DownloadSettings {
     pub fn audio_format(&self) -> AudioFormat {
         AudioFormat::parse(&self.format)
+    }
+
+    /// yt-dlp arguments for a signed-in YouTube session, or an empty list when
+    /// the user has not configured cookies.
+    ///
+    /// Age-restricted uploads need this. Nothing reads browser cookies unless
+    /// the user sets one of the two keys.
+    pub fn cookies_args(&self) -> Result<Vec<String>, String> {
+        let file = self.cookies_file.trim();
+        if !file.is_empty() {
+            let path = std::path::PathBuf::from(file);
+            if !path.is_file() {
+                return Err(format!(
+                    "download.cookies_file does not exist: {}",
+                    path.display()
+                ));
+            }
+            return Ok(vec![
+                "--cookies".to_string(),
+                path.to_string_lossy().into_owned(),
+            ]);
+        }
+
+        let browser = self.cookies_from_browser.trim();
+        if !browser.is_empty() {
+            return Ok(vec![
+                "--cookies-from-browser".to_string(),
+                browser.to_string(),
+            ]);
+        }
+
+        Ok(Vec::new())
     }
 }
 
@@ -283,6 +323,8 @@ impl Settings {
         n.max_attempts = n.max_attempts.clamp(1, 10);
 
         self.download.format = self.download.audio_format().yt_dlp_name().to_string();
+        self.download.cookies_file = self.download.cookies_file.trim().to_string();
+        self.download.cookies_from_browser = self.download.cookies_from_browser.trim().to_string();
 
         self.tools.update_interval_hours = self.tools.update_interval_hours.clamp(1, 720);
         self
@@ -463,6 +505,36 @@ mod tests {
         let settings: Settings = base.try_into().unwrap();
         assert_eq!(settings.download.audio_format(), AudioFormat::Opus);
         assert!(settings.download.cover_art);
+    }
+
+    #[test]
+    fn cookies_are_opt_in_and_prefer_the_file() {
+        let mut settings: Settings = toml::from_str(EMBEDDED).unwrap();
+        assert!(settings.download.cookies_args().unwrap().is_empty());
+
+        settings.download.cookies_file = "   ".into();
+        assert!(settings.download.cookies_args().unwrap().is_empty());
+
+        settings.download.cookies_file = "C:\\does\\not\\exist\\cookies.txt".into();
+        let err = settings.download.cookies_args().unwrap_err();
+        assert!(err.contains("does not exist"), "{err}");
+
+        let file = std::env::temp_dir().join(format!("da_cookies_{}.txt", std::process::id()));
+        std::fs::write(&file, "# Netscape HTTP Cookie File\n").unwrap();
+        settings.download.cookies_file = format!("  {}  ", file.display());
+        let settings = settings.sanitized();
+        let args = settings.download.cookies_args().unwrap();
+        assert_eq!(args[0], "--cookies");
+        assert_eq!(args[1], file.to_string_lossy().to_string());
+        let _ = std::fs::remove_file(&file);
+
+        let mut settings: Settings = toml::from_str(EMBEDDED).unwrap();
+        settings.download.cookies_from_browser = " firefox ".into();
+        let settings = settings.sanitized();
+        assert_eq!(
+            settings.download.cookies_args().unwrap(),
+            vec!["--cookies-from-browser".to_string(), "firefox".to_string()]
+        );
     }
 
     #[test]

@@ -17,6 +17,19 @@ format = "opus"
 # embed it in each track. Set to false to skip artwork entirely.
 cover_art = true
 
+# Optional YouTube sign-in. Some tracks are age-restricted and YouTube refuses
+# them without a signed-in account. Leave both empty for anonymous downloads.
+#
+# Netscape-format cookies.txt exported from a signed-in browser. Takes
+# precedence over `cookies_from_browser`.
+cookies_file = ""
+
+# Read cookies directly from an installed browser instead: firefox, chrome,
+# chromium, edge, brave, opera, vivaldi or safari. Firefox is the most reliable;
+# close Chromium-based browsers first if extraction fails. The app never reads
+# browser cookies unless this is set.
+cookies_from_browser = ""
+
 [lyrics]
 
 # Fetch lyrics from LRCLIB (lrclib.net) and embed them in each track while

@@ -301,6 +301,8 @@ pub async fn download_release(
     let audio = settings.download.audio_format();
     let lyrics_enabled = settings.lyrics.enabled;
     let cover_art = cover_art.unwrap_or(settings.download.cover_art);
+    let cookies = settings.download.cookies_args()?;
+    let cookies_configured = !cookies.is_empty();
 
     emit(
         &app,
@@ -353,6 +355,8 @@ pub async fn download_release(
             cover_art,
             overwrite,
             existing,
+            &cookies,
+            cookies_configured,
         )
     })
     .await
@@ -398,6 +402,8 @@ fn run_blocking(
     cover_art: bool,
     overwrite: bool,
     existing: usize,
+    cookies: &[String],
+    cookies_configured: bool,
 ) -> Result<DownloadSummary, String> {
     let mut tools = Tools::require()?;
     let mut yt_dlp_refreshed = false;
@@ -502,6 +508,8 @@ fn run_blocking(
             cover.as_deref(),
             track_lyrics.as_ref(),
             audio,
+            cookies,
+            cookies_configured,
         ) {
             Ok(()) => {
                 downloaded += 1;
@@ -812,6 +820,7 @@ fn search_candidates(
     yt_dlp: &Path,
     ffmpeg_dir: &Path,
     query: &str,
+    cookies: &[String],
 ) -> Result<Vec<Candidate>, String> {
     let mut cmd = hidden_command(yt_dlp);
     cmd.arg("--ignore-config")
@@ -826,6 +835,7 @@ fn search_candidates(
         .arg(ffmpeg_dir)
         .arg("-J")
         .arg(format!("ytsearch{SEARCH_RESULTS}:{query}"));
+    add_cookies(&mut cmd, cookies);
 
     let output = tools::run_bounded(&mut cmd, SEARCH_TIMEOUT, |elapsed| {
         emit(
@@ -970,6 +980,14 @@ fn pick_candidate<'a>(
     }
 }
 
+/// Attach a signed-in YouTube session when the user configured one. yt-dlp
+/// takes cookie options before the URL.
+fn add_cookies(cmd: &mut std::process::Command, cookies: &[String]) {
+    if !cookies.is_empty() {
+        cmd.args(cookies);
+    }
+}
+
 /// Fetch one track's audio into `scratch`, returning yt-dlp's output so the
 /// caller can decide whether a failed run is worth retrying after an update.
 fn run_yt_dlp(
@@ -979,6 +997,7 @@ fn run_yt_dlp(
     target: &str,
     scratch: &Path,
     audio: AudioFormat,
+    cookies: &[String],
 ) -> Result<std::process::Output, String> {
     let mut cmd = hidden_command(yt_dlp);
     cmd.arg("--ignore-config")
@@ -1020,6 +1039,7 @@ fn run_yt_dlp(
         .arg("-o")
         .arg(scratch.join("track.%(ext)s"))
         .arg(target);
+    add_cookies(&mut cmd, cookies);
 
     tools::run_bounded(&mut cmd, TRACK_TIMEOUT, |elapsed| {
         emit(
@@ -1050,6 +1070,31 @@ fn replace_file(staging: &Path, dest: &Path) -> std::io::Result<()> {
     }
 }
 
+/// YouTube's age gate is reported while extracting metadata, before any media
+/// is fetched. Retrying cannot clear it, so it gets its own actionable message
+/// (and uses cookies when the user configured them).
+fn age_gate_message(stderr: &[u8], cookies_configured: bool) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    let gated = text.contains("confirm your age")
+        || text.contains("content is age-restricted")
+        || text.contains("video is age-restricted")
+        || text.contains("account age-verification");
+    if !gated {
+        return None;
+    }
+
+    Some(if cookies_configured {
+        "YouTube still requires age verification for this track with the configured cookies. \
+         Use an account that has passed YouTube's age check, or pick another upload."
+            .to_string()
+    } else {
+        "YouTube age-restricts this track and needs a signed-in account. Set \
+         `cookies_from_browser` or `cookies_file` under [download] in config.toml \
+         (see README) and try again."
+            .to_string()
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn download_one(
     app: &AppHandle,
@@ -1064,6 +1109,8 @@ fn download_one(
     cover: Option<&Path>,
     lyrics: Option<&Lyrics>,
     audio: AudioFormat,
+    cookies: &[String],
+    cookies_configured: bool,
 ) -> Result<(), String> {
     // Per-track scratch space so stale files can never be reused.
     let scratch = work_dir.join(".tmp");
@@ -1081,7 +1128,7 @@ fn download_one(
 
     // Compare several search hits instead of trusting the first one, which is
     // how a radio edit or a re-upload with commentary used to be downloaded.
-    let target = match search_candidates(app, &tools.yt_dlp, &ffmpeg_dir, &query) {
+    let target = match search_candidates(app, &tools.yt_dlp, &ffmpeg_dir, &query, cookies) {
         Ok(candidates) if candidates.is_empty() => {
             emit(
                 app,
@@ -1143,7 +1190,15 @@ fn download_one(
         }
     };
 
-    let mut output = run_yt_dlp(app, &tools.yt_dlp, &ffmpeg_dir, &target, &scratch, audio)?;
+    let mut output = run_yt_dlp(
+        app,
+        &tools.yt_dlp,
+        &ffmpeg_dir,
+        &target,
+        &scratch,
+        audio,
+        cookies,
+    )?;
     let mut raw = scratch.join(format!("track.{}", audio.extension()));
 
     // Retry a failed download a couple of times. YouTube's 403 ("unable to
@@ -1153,6 +1208,10 @@ fn download_one(
     // the retry happens even when that update fails (the reported stall).
     let mut attempt = 1;
     while (!output.status.success() || !raw.is_file()) && attempt < TRACK_ATTEMPTS {
+        if let Some(message) = age_gate_message(&output.stderr, cookies_configured) {
+            let _ = std::fs::remove_dir_all(&scratch);
+            return Err(message);
+        }
         attempt += 1;
         if !*yt_dlp_refreshed {
             *yt_dlp_refreshed = true;
@@ -1190,13 +1249,24 @@ fn download_one(
         );
         let _ = std::fs::remove_dir_all(&scratch);
         std::fs::create_dir_all(&scratch).map_err(|e| format!("could not create temp dir: {e}"))?;
-        output = run_yt_dlp(app, &tools.yt_dlp, &ffmpeg_dir, &target, &scratch, audio)?;
+        output = run_yt_dlp(
+            app,
+            &tools.yt_dlp,
+            &ffmpeg_dir,
+            &target,
+            &scratch,
+            audio,
+            cookies,
+        )?;
         raw = scratch.join(format!("track.{}", audio.extension()));
     }
 
     if !output.status.success() || !raw.is_file() {
         let msg = tail(&output.stderr, 240);
         let _ = std::fs::remove_dir_all(&scratch);
+        if let Some(message) = age_gate_message(&output.stderr, cookies_configured) {
+            return Err(message);
+        }
         return Err(if msg.is_empty() {
             "yt-dlp did not produce a file".to_string()
         } else {
@@ -1735,6 +1805,33 @@ mod tests {
         assert!(!staging.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn age_gate_is_detected_but_a_media_403_is_not() {
+        let gate = b"ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users. Use --cookies-from-browser or --cookies for the authentication.";
+        let message = age_gate_message(gate, false).expect("age gate is recognised");
+        assert!(message.contains("cookies_from_browser"), "{message}");
+        assert!(!message.contains("Retrying"));
+
+        let with_cookies = age_gate_message(gate, true).expect("age gate is recognised");
+        assert!(
+            with_cookies.contains("still requires age verification"),
+            "{with_cookies}"
+        );
+
+        assert!(age_gate_message(
+            b"ERROR: [youtube] abc: This video is age-restricted; some formats may be missing without authentication.",
+            false
+        )
+        .is_some());
+
+        // The media-host 403 is a stale/denied stream URL, not an age gate.
+        assert!(age_gate_message(
+            b"ERROR: unable to download video data: HTTP Error 403: Forbidden",
+            false
+        )
+        .is_none());
     }
 
     #[test]
