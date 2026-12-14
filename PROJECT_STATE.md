@@ -333,10 +333,10 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 
 - **Installed v0.1.0 → v0.1.1 self-update**: the installed copy at
   `C:\Program Files\Grab Album` fetched the published manifest and showed
-  **UPDATE TO V0.1.1**, which proves the rotated signing key and public endpoint
-  work from the old build. The download itself reached only ~2.4 KB/s on this
-  connection (292 KB in 120 s), so the MSI install and relaunch were not
-  completed here.
+  **UPDATE TO V0.1.1**, which proves the public endpoint and version check work
+  from the old build. Signature verification happens when the MSI finishes
+  downloading; at ~2.4 KB/s on this connection (292 KB in 120 s), the install
+  and signature check were not completed here.
 - **Clean Windows machine/VM** with no `yt-dlp` or `ffmpeg` on `PATH`.
 - **Linux runtime**: AppImage/deb/rpm on a real distro, WebKitGTK presence,
   `tar`/`xz`, music folder, `xdg-open`, updater.
