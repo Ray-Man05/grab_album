@@ -1,6 +1,6 @@
 [package]
 name = "grab_album"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Grab albums from YouTube with MusicBrainz metadata"
 license = "MIT"
