@@ -82,7 +82,7 @@ syntax check on every push and pull request.
 3. Commit, then tag and push:
 
    ```powershell
-   git tag v0.1.0
+   git tag v0.1.1
    git push origin master --tags
    ```
 

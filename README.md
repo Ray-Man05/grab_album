@@ -46,7 +46,7 @@ The builds are not code-signed, so Windows SmartScreen may warn the first time
 and macOS Gatekeeper requires opening the app from the Finder context menu.
 This is expected until a code-signing certificate is added.
 
-This is an early release (`v0.1.0`). See
+This is an early release (`v0.1.1`). See
 [PROJECT_STATE.md](PROJECT_STATE.md) for what is verified, what is not, and the
 current roadmap.
 

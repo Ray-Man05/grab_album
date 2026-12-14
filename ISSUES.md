@@ -15,23 +15,23 @@ Timestamps are local dates (`YYYY-MM-DD`); add a time (`YYYY-MM-DD HH:MM`) when
 it matters. Dates before 2026-12-13 are not recorded — the issues below were
 reported verbally and written down the same day.
 
-> **Active branch:** `fix/album-matching-and-redownload`. It carries the fixes
-> for BUG-001 to BUG-004, the tool-download retry/resume fix, and the
-> keep/overwrite prompt for albums that are already on disk. The **Fixed**
-> column stays blank until the branch lands on `master`; the sections below
-> record what the branch changed and how to verify it.
+> **Shipped in v0.1.1 (2026-12-14).** The
+> `fix/album-matching-and-redownload` branch is merged and published. It carried
+> the fixes for BUG-001 to BUG-003 and BUG-005 to BUG-007, the tool-download
+> retry/resume fix, and the keep/overwrite prompt for albums already on disk.
+> Verification notes remain per entry where a real album was not re-tested.
 
 ## Summary
 
 | ID | Album / area | Symptom | Severity | Status | Reported | Fixed |
 |---|---|---|---|---|---|---|
-| [BUG-001](#bug-001--the-sickness--disturbed) | *The Sickness* — Disturbed | Missing cover art; "Down with the Sickness" is the 3:37 edit instead of the 4:38 album version | High | Fixed on branch | 2026-12-13 | — |
-| [BUG-002](#bug-002--indestructible--disturbed) | *Indestructible* — Disturbed | Low-resolution cover; tracks start with a spoken disclaimer; whole album sounds low quality | High | Fix in progress | 2026-12-13 | — |
-| [BUG-003](#bug-003--glow--countless-skies) | *Glow* — Countless Skies | No cover art | Medium | Fix in progress | 2026-12-13 | — |
+| [BUG-001](#bug-001--the-sickness--disturbed) | *The Sickness* — Disturbed | Missing cover art; "Down with the Sickness" is the 3:37 edit instead of the 4:38 album version | High | Fixed in v0.1.1 | 2026-12-13 | 2026-12-14 |
+| [BUG-002](#bug-002--indestructible--disturbed) | *Indestructible* — Disturbed | Low-resolution cover; tracks start with a spoken disclaimer; whole album sounds low quality | High | Fixed in v0.1.1 | 2026-12-13 | 2026-12-14 |
+| [BUG-003](#bug-003--glow--countless-skies) | *Glow* — Countless Skies | No cover art | Medium | Fixed in v0.1.1 | 2026-12-13 | 2026-12-14 |
 | [BUG-004](#bug-004--new-dawn--countless-skies) | *New Dawn* — Countless Skies | Lyrics for "Ethereal" are not accurate | Low | Won't fix (LRCLIB data) | 2026-12-13 | — |
-| [BUG-005](#bug-005--all-downloads--slow-link-stall) | All downloads | A matched track hangs for minutes, then fails after the yt-dlp update also times out | High | Fixed on branch | 2026-12-13 | — |
-| [BUG-006](#bug-006--all-downloads--403-on-video-data) | All downloads | A matched track fails with `HTTP Error 403: Forbidden` while every other track downloads | High | Fixed on branch | 2026-12-13 | — |
-| [BUG-007](#bug-007--all-downloads--age-gated-tracks) | All downloads | Suspected that the 403 was an age gate; age-restricted tracks need a signed-in account | Medium | Fix in progress | 2026-12-13 | — |
+| [BUG-005](#bug-005--all-downloads--slow-link-stall) | All downloads | A matched track hangs for minutes, then fails after the yt-dlp update also times out | High | Fixed in v0.1.1 | 2026-12-13 | 2026-12-14 |
+| [BUG-006](#bug-006--all-downloads--403-on-video-data) | All downloads | A matched track fails with `HTTP Error 403: Forbidden` while every other track downloads | High | Fixed in v0.1.1 | 2026-12-13 | 2026-12-14 |
+| [BUG-007](#bug-007--all-downloads--age-gated-tracks) | All downloads | Suspected that the 403 was an age gate; age-restricted tracks need a signed-in account | Medium | Fixed in v0.1.1 | 2026-12-13 | 2026-12-14 |
 
 ## Cross-cutting themes
 
@@ -84,7 +84,7 @@ Worth reading before fixing individual entries:
 | **ID** | BUG-001 |
 | **Reported** | 2026-12-13 |
 | **Severity** | High |
-| **Status** | Fixed on branch (pending merge) |
+| **Status** | Fixed in v0.1.1 |
 | **Area** | Artwork, track matching |
 | **Album** | *The Sickness* — Disturbed (2000) |
 | **Affected tracks** | "Down with the Sickness" (confirmed); check the rest of the album |
@@ -152,7 +152,7 @@ Worth reading before fixing individual entries:
 | **ID** | BUG-002 |
 | **Reported** | 2026-12-13 |
 | **Severity** | High |
-| **Status** | Open |
+| **Status** | Fixed in v0.1.1 |
 | **Area** | Artwork quality, track matching, audio quality |
 | **Album** | *Indestructible* — Disturbed (2008) |
 | **Affected tracks** | "Inside the Fire" (confirmed); likely the whole album |
@@ -217,7 +217,7 @@ Worth reading before fixing individual entries:
 | **ID** | BUG-003 |
 | **Reported** | 2026-12-13 |
 | **Severity** | Medium |
-| **Status** | Open |
+| **Status** | Fixed in v0.1.1 |
 | **Area** | Artwork |
 | **Album** | *Glow* — Countless Skies |
 | **Affected tracks** | All |
@@ -324,7 +324,7 @@ Worth reading before fixing individual entries:
 | **ID** | BUG-005 |
 | **Reported** | 2026-12-13 |
 | **Severity** | High |
-| **Status** | Fixed on branch (pending merge) |
+| **Status** | Fixed in v0.1.1 |
 | **Area** | Download / network handling |
 | **Album** | *The Sickness* — Disturbed (observed on a re-download) |
 | **Affected tracks** | "Down With the Sickness" (observed); any track on a slow link |
@@ -398,7 +398,7 @@ Worth reading before fixing individual entries:
 | **ID** | BUG-006 |
 | **Reported** | 2026-12-13 |
 | **Severity** | High |
-| **Status** | Fixed on branch (pending merge) |
+| **Status** | Fixed in v0.1.1 |
 | **Area** | Download / network handling |
 | **Album** | *The Sickness* — Disturbed (observed on a re-download) |
 | **Affected tracks** | "Down With the Sickness" (observed); any track whose stream URL is stale or denied |
@@ -462,7 +462,7 @@ the next request.
 | **ID** | BUG-007 |
 | **Reported** | 2026-12-13 |
 | **Severity** | Medium |
-| **Status** | Fix in progress |
+| **Status** | Fixed in v0.1.1 |
 | **Area** | YouTube authentication |
 | **Album** | Not observed on a specific album; raised while diagnosing BUG-006 |
 | **Affected tracks** | Any upload YouTube marks 18+ |

@@ -1,7 +1,6 @@
 # Grab Album — Project State
 
-_Last updated: 2026-12-13 · v0.1.0 (published) · default branch `master` ·
-open fixes on `fix/album-matching-and-redownload`_
+_Last updated: 2026-12-14 · v0.1.1 (published) · default branch `master`_
 
 ## What it is
 
@@ -24,15 +23,15 @@ logic in the backend.
 | Area | State |
 |---|---|
 | Repository | Public, MIT, `Ray-Man05/grab_album` |
-| Release | [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0) published 2026-12-07 |
+| Release | [`v0.1.1`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.1) published 2026-12-14 |
 | CI | Green: fmt, clippy, 81 tests, `node --check` |
 | Windows | Works; download, tool setup, signing and portable exe verified |
 | Linux | Bundles build; **not smoke-tested** on a real desktop |
 | macOS | DMG builds; **ffmpeg is not auto-installed**, so a fresh Mac cannot download until it is installed |
-| Self-update | Wired and signature-verified; **install → update → relaunch not exercised** |
+| Self-update | Installed v0.1.0 shows the v0.1.1 update; full download/install waits on a faster link |
 | In-app settings | Theme, single-field and cover-art only; **format, lyrics and music folder are TOML-only** |
 | Code signing | None; SmartScreen and Gatekeeper warn on first install |
-| Issue tracker | [`ISSUES.md`](ISSUES.md): BUG-001–003 fixed on the branch, BUG-004 `Won't fix` (LRCLIB data) |
+| Issue tracker | [`ISSUES.md`](ISSUES.md): BUG-001–003, 005–007 fixed in v0.1.1, BUG-004 `Won't fix` (LRCLIB data) |
 
 ## Stack and layout
 
@@ -326,12 +325,18 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
   completed on that retry. A **Keep** re-run downloaded nothing and finished
   with "no new files; 12 track(s) already present" instead of claiming writes.
 - Automatic managed-tool download and the signed local bundle were verified.
+- **v0.1.1 release**: `latest.json` is published and returns HTTP 200 with
+  version `0.1.1`; the draft carried Windows MSI/NSIS/portable builds, Linux
+  deb/rpm/AppImage, the macOS universal DMG, every `.sig`, and the manifest.
 
 ### Not verified yet
 
-- **Installed v0.1.0 → v0.1.1 self-update** and relaunch. A v0.1.0 copy is
-  installed at `C:\Program Files\Grab Album` and embeds the new public key, so
-  this can be exercised on this machine once `v0.1.1` is published.
+- **Installed v0.1.0 → v0.1.1 self-update**: the installed copy at
+  `C:\Program Files\Grab Album` fetched the published manifest and showed
+  **UPDATE TO V0.1.1**, which proves the rotated signing key and public endpoint
+  work from the old build. The download itself reached only ~2.4 KB/s on this
+  connection (292 KB in 120 s), so the MSI install and relaunch were not
+  completed here.
 - **Clean Windows machine/VM** with no `yt-dlp` or `ffmpeg` on `PATH`.
 - **Linux runtime**: AppImage/deb/rpm on a real distro, WebKitGTK presence,
   `tar`/`xz`, music folder, `xdg-open`, updater.
@@ -378,7 +383,9 @@ See `RELEASING.md` for the key, GitHub secrets and tag workflow.
 
 - Remote: `Ray-Man05/grab_album` (public; keep it public so the unauthenticated
   updater URL works).
-- Release: [`v0.1.0`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.0).
+- Release: [`v0.1.1`](https://github.com/Ray-Man05/grab_album/releases/tag/v0.1.1),
+  published 2026-12-14 with notes for the matching, re-download, retry and
+  age-gate fixes.
 - Updater manifest:
   `https://github.com/Ray-Man05/grab_album/releases/latest/download/latest.json`.
 - Portable download:
@@ -402,11 +409,10 @@ Ordered by what most affects whether the shipped app works for someone else.
 
 ### P0 — validate and fix what is already shipped
 
-1. **Exercise the self-update path.** Bump both version fields to `0.1.1`, tag,
-   let the workflow build, publish, then update an installed `0.1.0` copy.
-   Confirm the title-bar pill, the install, the relaunch and the new version.
-   This is the only end-to-end test of the rotated signing key.
-   _Effort: 1–2 h._
+1. **Finish the self-update test.** The installed `0.1.0` copy sees `0.1.1` on a
+   faster connection, verify the MSI install, relaunch and new version. The
+   download stalled at ~2.4 KB/s from this machine, so only the check is proven.
+   _Effort: 15 min._
 2. **Fix the macOS first run.** Either add a trusted macOS ffmpeg source to
    `tools::download_ffmpeg`, or mark macOS as "bring your own ffmpeg" in the
    README and release notes and fix `Tools::require()` so it says
@@ -460,7 +466,9 @@ Ordered by what most affects whether the shipped app works for someone else.
   Verified globally on 2026-12-11.
 - **macOS cannot download out of the box**: `ffmpeg` auto-install is not
   implemented for macOS.
-- **The self-update flow has never been run** against an installed copy.
+- **The self-update install has not completed on this machine.** The v0.1.0
+  build sees the v0.1.1 release, but the MSI download ran at ~2.4 KB/s here; the
+  install and relaunch still need a faster connection.
 - **No cancel/pause** for an in-flight album; a download runs to completion.
 - **Installers are not OS-code-signed**, so SmartScreen/Gatekeeper warnings are
   expected.
@@ -486,4 +494,5 @@ Ordered by what most affects whether the shipped app works for someone else.
   historical. They are no longer part of the main documentation.
 - `Capture.PNG`, `ui.png`, `skills-lock.json`, `.agents/`, `lyrics-embedder/`
   and build output are local-only and git-ignored.
-- All local feature branches are merged into `master`; they can be deleted.
+- All local feature branches are merged into `master`; the fixes shipped in
+  v0.1.1, so they can be deleted.
